@@ -27,13 +27,14 @@ export function useQuoteTurn(item:Quote,direction:number,enabled:boolean){
     const dateText=one('.date-ink')
     const top=(el:HTMLElement)=>el.getBoundingClientRect().top
     const tops=()=>({quote:top(quote),date:top(date),action:top(action),ink:top(ink)})
-    const first=tops(),opacity=getComputedStyle(ink).opacity,dateOpacity=getComputedStyle(dateText).opacity
+    const first=enabled?tops():undefined
+    const opacity=enabled?getComputedStyle(ink).opacity:'1',dateOpacity=enabled?getComputedStyle(dateText).opacity:'1'
     const previous=geometry.current, interrupted=active.current.size>0
     cancel()
     measure.className=quoteClass(item.quoteText,'quote-measure')
     measure.textContent=item.quoteText
     geometry.current=item.quoteId
-    if(!previous || !enabled || previous===item.quoteId){
+    if(!previous || !first || previous===item.quoteId){
       setShown(item);setPulse(undefined);return
     }
 
@@ -44,7 +45,7 @@ export function useQuoteTurn(item:Quote,direction:number,enabled:boolean){
     const swapAt=fading?(interrupted?75:150):0
     const delay=interrupted?0:Math.max(0,swapAt-40)
     function animate(el:HTMLElement,frames:Keyframe[],ms:number,wait=0,easing=paperCurve,done?:()=>void){
-      const track=el.animate(frames,{duration:ms,delay:wait,easing,fill:'both'})
+      const track=el.animate(frames,{duration:ms,delay:wait,easing,fill:'backwards'})
       active.current.add(track)
       track.onfinish=()=>{
         active.current.delete(track)
@@ -67,10 +68,8 @@ export function useQuoteTurn(item:Quote,direction:number,enabled:boolean){
     }
     const inkTravel=moving?direction:0
     if(fading){
-      const dateFade=animate(dateText,[{opacity:dateOpacity},{opacity:0}],swapAt,0,exitCurve)
-      dateFade.onfinish=null // Hold the old date invisible until the ink commits.
+      animate(dateText,[{opacity:dateOpacity},{opacity:0}],swapAt,0,exitCurve)
       animate(ink,[{opacity,transform:shift(inverse('ink'))},{opacity:0,transform:shift(inverse('ink')-inkTravel*8)}],swapAt,0,exitCurve,()=>{
-        active.current.delete(dateFade);dateFade.cancel()
         flushSync(()=>setShown(item))
         reveal()
       })

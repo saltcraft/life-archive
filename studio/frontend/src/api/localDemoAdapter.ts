@@ -1,5 +1,5 @@
 import {defaultReadingPrefs as defaults,validReadingPrefs} from './adapter'
-import type {Album, ArchiveItem, ArchiveKind, ArchiveOperation, BinItem, DataAdapter, PhotoMetadata, ReadingPrefs, Simulation} from './adapter'
+import type {Album, ArchiveItem, ArchiveKind, ArchiveOperation, BinItem, DataAdapter, PhotoMetadata, StorageStatus, StorageDegradedReason, ReadingPrefs, Simulation} from './adapter'
 import type {DiscoveryItem} from '../entrances/types'
 import type {Entry, Reply, Session} from '../types/archive'
 
@@ -22,9 +22,11 @@ function required<T>(value:T|undefined):T {
 }
 function valid(ok:unknown):asserts ok {if(!ok)throw Error('演示数据无效')}
 
-function readStore<T>(key:string,fallback:T):T {
-  try {const text=localStorage.getItem(key);return text?JSON.parse(text):fallback}
-  catch {return fallback}
+function storageReason(error:unknown):StorageDegradedReason {
+  const e=error as {name?:string;code?:number}|null
+  if(e?.name==='SecurityError')return 'blocked'
+  if(e?.name==='QuotaExceededError'||e?.name==='NS_ERROR_DOM_QUOTA_REACHED'||e?.code===22||e?.code===1014)return 'quota'
+  return 'failed'
 }
 
 async function readPhoto(file:File):Promise<Omit<Print,'photo_id'|'taken_date_raw'|'date_precision'|'caption_raw'>> {
@@ -51,19 +53,41 @@ async function readPhoto(file:File):Promise<Omit<Print,'photo_id'|'taken_date_ra
 export class LocalDemoAdapter implements DataAdapter {
   private readonly seed=required(document.getElementById('portable-seed')??undefined)
   private readonly key='la.portable.1.'+this.seed.dataset.version+'.'+location.pathname
-  private readonly volatile=new Set<string>()
+  private readonly volatile=new Map<string,StorageDegradedReason>()
+  private status:StorageStatus={degraded:false,writeFailed:false}
+  private listeners=new Set<(status:StorageStatus)=>void>()
+  storageStatus(){return this.status}
+  onStorageStatusChange(listener:(status:StorageStatus)=>void){
+    this.listeners.add(listener)
+    return ()=>{this.listeners.delete(listener)}
+  }
+  private publish(status:StorageStatus){
+    this.status=status
+    this.listeners.forEach(listener=>listener(status))
+  }
+  private readStore<T>(key:string,fallback:T):T {
+    let text:string|null
+    try {text=localStorage.getItem(key)}
+    catch(error){
+      const reason=storageReason(error)
+      this.volatile.set(key,reason)
+      this.publish({degraded:true,reason,writeFailed:this.status.writeFailed})
+      return fallback
+    }
+    try{return text?JSON.parse(text):fallback}catch{return fallback}
+  }
   private state:State
   private preferences:ReadingPrefs
   constructor(){
     this.state=this.loadState(this.initial())
-    const stored=readStore<ReadingPrefs & {stage_motion?:unknown;book_breath?:unknown}>(this.key+'.prefs',defaults)
+    const stored=this.readStore<ReadingPrefs & {stage_motion?:unknown;book_breath?:unknown}>(this.key+'.prefs',defaults)
     const prefs={...defaults,...stored}
     delete prefs.stage_motion
     delete prefs.book_breath
     this.preferences=validReadingPrefs(prefs)?prefs:defaults
   }
   private loadState(fallback:State):State{
-    const saved=readStore(this.key,fallback)
+    const saved=this.readStore(this.key,fallback)
     if(!saved || typeof saved!=='object')return fallback
     for(const key of Object.keys(fallback) as (keyof State)[]){
       if(!saved[key] || typeof saved[key]!=='object' || Array.isArray(saved[key])!==Array.isArray(fallback[key]))return fallback
@@ -74,12 +98,12 @@ export class LocalDemoAdapter implements DataAdapter {
     return {...JSON.parse(this.seed.textContent!),bin:[],sequences:{},receipts:{}}
   }
   private persist(key:string,value:unknown){
-    if(this.volatile.has(key))return
-    try {localStorage.setItem(key,JSON.stringify(value))}
-    catch {
-      this.volatile.add(key)
-      // Keep the last successfully persisted snapshot for the next launch.
+    let reason=this.volatile.get(key)
+    if(!reason){
+      try {localStorage.setItem(key,JSON.stringify(value))}
+      catch(error){reason=storageReason(error);this.volatile.set(key,reason)}
     }
+    if(reason)this.publish({degraded:true,reason,writeFailed:true})
   }
   private async edit<T>(operation:()=>T):Promise<T>{
     const run=()=>{
@@ -102,7 +126,7 @@ export class LocalDemoAdapter implements DataAdapter {
   private linked(entry:string){return this.state.entry_ai_links.filter(l=>l.entry_id===entry)}
   private members(id:string){return this.state.photo_set_items.filter(m=>m.set_id===id && this.active('photo',m.photo_id)).sort((a,b)=>a.item_order-b.item_order)}
   private confirmed(){return this.state.quotes.filter(q=>q.status==='user_confirmed' && this.active('entry',q.entry_id))}
-  async session():Promise<Session>{return {scope:'fixture',writable:true,allow_scope_switch:false,session_token:'portable-demo',label:'虚构测试资料'}}
+  async session():Promise<Session>{return {scope:'fixture',writable:true,session_token:'portable-demo',label:'虚构测试资料'}}
   async prefs(){return {...this.preferences}}
   async savePrefs(p:ReadingPrefs){
     valid(validReadingPrefs(p))
@@ -139,16 +163,14 @@ export class LocalDemoAdapter implements DataAdapter {
   async discovery(){
     const entries=this.diaries()
     const quotes:DiscoveryItem[]=this.confirmed().map(q=>({kind:'quote',entryId:q.entry_id,quoteId:q.quote_id,
-      paraId:q.para_id,quoteText:q.quote_text,charEnd:q.char_end,entryCount:entries.length,
+      paraId:q.para_id,quoteText:q.quote_text,charEnd:q.char_end,entryCount:entries.length,weightOverride:q.weight_override??1,
       linked:this.linked(q.entry_id).some(l=>l.link_status==='linked'),entryDate:required(entries.find(e=>e.entry_id===q.entry_id)).entry_date}))
     const photos:DiscoveryItem[]=this.prints().flatMap(p=>{
       const sets=this.state.photo_set_items.filter(m=>m.photo_id===p.photo_id && this.active('photo_set',m.set_id)).map(m=>m.set_id)
       return (sets.length?sets:[null]).map(setId=>({kind:'photo' as const,photoId:p.photo_id,setId,width:p.width,height:p.height,
         imageUrl:p.url,hasInnerMargin:!!p.has_inner_margin,dateHint:p.taken_date_raw}))
     })
-    const list:DiscoveryItem[]=[]
-    for(let i=0;i<Math.max(quotes.length,photos.length);i++){if(quotes[i])list.push(quotes[i]);if(photos[i])list.push(photos[i])}
-    return list
+    return [...quotes,...photos]
   }
   async queue(){
     return {entries:(await this.entries()).map(e=>({...e,has_quote:Number(this.confirmed().some(q=>q.entry_id===e.entry_id)),
@@ -243,7 +265,7 @@ export class LocalDemoAdapter implements DataAdapter {
       case 'response': {
         valid(Array.isArray(p.entry_ids)&&p.entry_ids.length && typeof p.title_raw==='string' && Array.isArray(p.blocks) && p.blocks.length)
         p.entry_ids.forEach(checkEntry)
-        id=this.allocate(s,'FR',s.ai_responses.map(r=>r.response_id),2)
+        id=this.allocate(s,'FA',s.ai_responses.map(r=>r.response_id),2)
         s.ai_responses.push({response_id:id,title_raw:p.title_raw,blocks:p.blocks})
         for(const entry of new Set(p.entry_ids)){
           s.entry_ai_links=s.entry_ai_links.filter(l=>l.entry_id!==entry||l.response_id)
@@ -374,5 +396,8 @@ export class LocalDemoAdapter implements DataAdapter {
       }
     }
   }
-  async resetFixture(){await this.edit(()=>{this.volatile.delete(this.key);this.commit(this.initial())})}
+  async resetFixture(){await this.edit(()=>{this.volatile.clear()
+    this.commit(this.initial())
+    this.persist(this.key+'.prefs',this.preferences)
+    if(!this.volatile.size)this.publish({degraded:false,writeFailed:false})})}
 }

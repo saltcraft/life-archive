@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useIsPresent } from 'framer-motion'
 import { createRoot } from 'react-dom/client'
 import { LocalDemoAdapter } from './api/localDemoAdapter'
 import { HttpAdapter } from './api/httpAdapter'
+import {anchorEncounter,clueKey,emptyEncounter,encounterPool,findClue,photoKey,stepEncounter,syncEncounter,type Encounter} from './core/encounter'
 import { SilentStage } from './entrances/scheme-a/SilentStage'
 import { openCover, turnPaper, useReducedMotionPreference } from './entrances/scheme-a/paperMotion'
 import type { DiscoveryItem } from './entrances/types'
@@ -15,8 +16,8 @@ import {PhotoGallery,type GalleryPlace} from './PhotoGallery'
 import {SaveToast} from './SaveToast'
 import {TrashControls,BinList} from './ArchiveTrash'
 import {defaultReadingPrefs} from './api/adapter'
-import type {ReadingPrefs,ArchiveOperation} from './api/adapter'
-import {Curation,Simulation} from './curation'
+import type {ReadingPrefs,ArchiveOperation,DataAdapter,StorageStatus} from './api/adapter'
+import {Curation} from './curation'
 import type {Desk} from './core/navigation'
 import './style.css'
 import './workspace.css'
@@ -33,8 +34,15 @@ function HeaderSlot({children,reduced}:{children:ReactNode;reduced:boolean}){
     exit={{opacity:0,transition:{duration:reduced?0:.15,ease:EXIT_EASE}}} transition={{duration:reduced?0:.15,ease:PAPER_EASE}}>{children}</motion.div>
 }
 
-const api = import.meta.env.VITE_PORTABLE_DEMO === '1' ? new LocalDemoAdapter() : new HttpAdapter()
+const api:DataAdapter = import.meta.env.VITE_PORTABLE_DEMO === '1' ? new LocalDemoAdapter() : new HttpAdapter()
 const loadEntry=(id:string)=>api.entry(id)
+function previousFirstClue(scope:Session['scope']){
+  try{return localStorage.getItem('la.lastFirstClue.'+scope)}
+  catch{return null}
+}
+function rememberFirstClue(scope:Session['scope'],key:string){
+  try{localStorage.setItem('la.lastFirstClue.'+scope,key)}catch{/* An optional browser hint. */}
+}
 const desks = [['lookup','查阅'],['albums','照片'],['curate','整理']] as const
 type Destination = Desk|'stage'
 function DeskNavigation({active,go,reduced}:{active?:Desk;go:(desk:Desk)=>void;reduced:boolean}) {
@@ -65,18 +73,14 @@ function Palette({go,read}:{go:(kind:Desk)=>void;read:(id:string,para:string)=>v
     {hits.value?.map(h=><button className="hit" key={h.para_id} onClick={()=>read(h.entry_id,h.para_id)}>{h.entry_id} · 第 {h.seq_no} 段　{h.text_raw}</button>)}
     {query && hits.value?.length===0 && <p>未找到原段。</p>}</>
 }
-function RestingCover({go,collect}:{go:(desk:Desk)=>void;collect:()=>void}) {
-  const count=useResource(()=>api.entryCount(),[])
-  const empty=count.value===0
+function RestingCover({count,read,collect,photos,pick}:{count:number;read:()=>void;collect:()=>void;photos:()=>void;pick:()=>void}) {
+  const empty=count===0
   return <main className="stage cover-stage resting-cover"><div className="stage-surround" aria-hidden="true"/>
     <div className="stage-gallery"><div className="stage-spread quote-spread">
-      <div className="cover-copy"><h1>{empty?'静候第一篇':count.value?'静候第一句':'Life Archive'}</h1>
-        <p>{count.error ?? (count.value===undefined?<DelayedStatus>正在清点手稿…</DelayedStatus>:
-          empty?'档案还是空白的，先收下你的第一篇手稿，或先导入几张照片。':"已收纳 "+count.value+" 篇手稿，等你亲手摘下一句。")}</p>
-        {empty ? <div className="resting-actions"><button id="stage-clue" onClick={collect}>收下第一篇日记</button>
-          <button onClick={()=>go('albums')}>导入照片</button></div> : !!count.value &&
-          <div className="resting-actions"><button id="stage-clue" onClick={()=>go('lookup')}>查阅全文</button>
-            <button onClick={()=>go('curate')}>去挑选第一句</button></div>}
+      <div className="cover-copy"><h1>{empty?'静候第一篇':'静候第一句'}</h1>
+        <p>{empty?'档案还是空白的，先收下你的第一篇手稿，或先导入几张照片。':`已收纳 ${count} 篇手稿，等你亲手摘下一句。`}</p>
+        <div className="resting-actions"><button id="stage-clue" onClick={empty?collect:read}>{empty?'收下第一篇日记':'查阅全文'}</button>
+          <button onClick={empty?photos:pick}>{empty?'导入照片':'去挑选第一句'}</button></div>
       </div>
       <div className="cover-object" aria-hidden="true"><i className="sage-field"/><div className="anchor">
         {[0,1,2,3].map(n=><i key={n} className={'leaf leaf-'+n}/>)}
@@ -87,21 +91,61 @@ function RestingCover({go,collect}:{go:(desk:Desk)=>void;collect:()=>void}) {
 function Studio() {
   const studio = useRef<HTMLDivElement>(null)
   const {page, open, replace, reset, back, markVisibility} = usePage(studio)
+  const captionTone = page.kind==='stage' ? 'stage' : page.kind==='reply' ? 'reply' : 'paper'
+  useEffect(()=>{
+    const sync = () => { void window.pywebview?.api?.set_caption_tone?.(captionTone).catch(()=>{}) }
+    sync()
+    window.addEventListener('pywebviewready',sync)
+    return ()=>window.removeEventListener('pywebviewready',sync)
+  },[captionTone])
+  useEffect(()=>{
+    const shortcut = (event: KeyboardEvent) => {
+      if(!window.pywebview)return
+      if(event.key==='F11'){
+        event.preventDefault()
+        if(!event.repeat)void window.pywebview.api?.toggle_fullscreen?.().catch(()=>{})
+      }else if(event.key==='F5' || (event.ctrlKey && event.key.toLowerCase()==='r')) {
+        event.preventDefault()
+        location.reload()
+      }
+    }
+    const attach = () => { if(window.pywebview) window.addEventListener('keydown',shortcut) }
+    attach()
+    window.addEventListener('pywebviewready',attach)
+    return ()=>{
+      window.removeEventListener('pywebviewready',attach)
+      window.removeEventListener('keydown',shortcut)
+    }
+  },[])
   const galleryReturn=useRef<GalleryPlace|null>(null)
   const [stageEdition,setStageEdition]=useState(0)
   const [items, setItems] = useState<DiscoveryItem[]>([])
   const [session, setSession] = useState<Session>()
-  const [index,setIndex]=useState(0), [message,setMessage]=useState('')
+  const encounter=useRef<Encounter>(emptyEncounter())
+  const pool=useRef(encounterPool([]))
+  const firstDraw=useRef(true)
+  const [trail,setTrail]=useState(encounter.current)
+  const [message,setMessage]=useState('')
+  function showEncounter(next:Encounter){
+    encounter.current=next
+    setTrail(next)
+  }
+  const currentItem=pool.current.byKey.get(trail.trail[trail.cursor])
+  const canStepBack=trail.cursor>0
+  const canStepForward=pool.current.byKey.size>1
   const [prefs,setPrefs]=useState<ReadingPrefs>(defaultReadingPrefs), [prefsReady,readyPrefs]=useState(false)
   const {font,resume}=prefs
   const prefWrites=useRef(Promise.resolve()), desiredPrefs=useRef(prefs), savedPrefs=useRef(prefs)
   const [confirmReset,askReset]=useState(false)
-  const [notice,setNotice]=useState<{message:string;key:number}>(), noticeSeq=useRef(0)
-  const notify=(message:string)=>setNotice({message,key:++noticeSeq.current})
+  const [storage,setStorage]=useState<StorageStatus>(()=>api.storageStatus?.()??{degraded:false})
+  useEffect(()=>api.onStorageStatusChange?.(setStorage),[])
+  const [notice,setNotice]=useState<{message:string;key:number;tone:'ok'|'warn'}>(), noticeSeq=useRef(0)
+  const notify=(message:string)=>{
+    const warn=api.storageStatus?.().writeFailed
+    setNotice({message:(warn?'仅本次打开有效（未写入本地存储） · ':'')+message,key:++noticeSeq.current,tone:warn?'warn':'ok'})
+  }
   const clearNotice=useCallback(()=>setNotice(undefined),[])
-  const wantedClue=useRef<string|undefined>(undefined), currentClue=useRef<string|undefined>(undefined)
-  const identity=(item?:DiscoveryItem)=>item?.kind==='quote'?item.quoteId:item?.photoId
-  currentClue.current=identity(items[index])
+  const wantedClue=useRef<string|undefined>(undefined)
   const [busy,setBusy] = useState(false), [attempt, setAttempt] = useState(0)
   const [retainedEntry, setRetainedEntry] = useState<string | null>(null)
   const [query,setQuery]=useState(''),[month,setMonth]=useState(''),[quick,setQuick]=useState(false)
@@ -115,11 +159,11 @@ function Studio() {
   const prev = useRef(page.kind),coverTurn=useRef(false)
   const reduced = useReducedMotionPreference()
   useLayoutEffect(()=>{
-    if(page.kind==='stage' && page.photoAnchor){
-      const found=items.findIndex(item=>item.kind==='photo' && item.photoId===page.photoAnchor && item.setId===page.setId)
-      if(found>=0){setIndex(found);replace({kind:'stage'})}
+    if(page.kind==='stage' && page.photoAnchor && poolReady){
+      showEncounter(anchorEncounter(pool.current,encounter.current,photoKey(page.photoAnchor,page.setId)))
+      replace({kind:'stage'})
     }
-  },[page,items])
+  },[page,poolReady])
   useEffect(() => {
     let live = true
     if(prefsReady)return
@@ -129,23 +173,35 @@ function Studio() {
     return ()=>{live=false}
   }, [attempt,prefsReady])
   useEffect(()=>{
+    if(!session)return
     let live=true
     api.discovery().then(clues=>{
       if(!live)return
-      const target=wantedClue.current??currentClue.current
-      const next=clues.findIndex(i=>identity(i)===target)
+      const nextPool=encounterPool(clues)
+      const wanted=wantedClue.current && findClue(clues,wantedClue.current)
+      const anchored=page.kind==='stage' && page.photoAnchor?photoKey(page.photoAnchor,page.setId):undefined
+      const target=wanted?clueKey(wanted):anchored && nextPool.byKey.has(anchored)?anchored:undefined
+      const chooseFirst=firstDraw.current && nextPool.byKey.size>0
+      const avoid=chooseFirst && !target?previousFirstClue(session.scope):null
+      const next=syncEncounter(nextPool,encounter.current,target,avoid?new Set([avoid]):undefined)
+      if(chooseFirst){
+        firstDraw.current=false
+        if(!target)rememberFirstClue(session.scope,next.trail[next.cursor])
+      }
+      pool.current=nextPool
+      showEncounter(next)
       setMessage(previous=>previous==='本机工作区暂时无法读取。'?'':previous)
-      setPoolReady(true);setItems(clues);setIndex(next<0?0:next);wantedClue.current=undefined
+      setPoolReady(true);setItems(clues);wantedClue.current=undefined
     }).catch(()=>{if(live)setMessage('本机工作区暂时无法读取。')})
     return ()=>{live=false}
-  },[attempt])
+  },[attempt,session])
   function changePrefs(change:Partial<ReadingPrefs>){
     if(!prefsReady)return
     const next={...desiredPrefs.current,...change}
     if(change.resume===false){entryMarks.current.clear();replyMarks.current.clear()}
     desiredPrefs.current=next;setPrefs(next);setMessage('')
     prefWrites.current=prefWrites.current.then(async()=>{
-      try{savedPrefs.current=await api.savePrefs(next)}
+      try{savedPrefs.current=await api.savePrefs(next);if(api.storageStatus?.().writeFailed)notify('阅读偏好已在本页生效')}
       catch{if(desiredPrefs.current===next){
         desiredPrefs.current=savedPrefs.current;setPrefs(savedPrefs.current);setMessage('偏好未能保存，请再试一次。')
       }}
@@ -202,19 +258,27 @@ function Studio() {
     }
   }, [page, reduced])
   const step = useCallback((d: -1|1) => {
-    if (items.length) setIndex(i => (i+d+items.length)%items.length)
+    const next=stepEncounter(pool.current,encounter.current,d)
+    if(next===encounter.current)return
+    showEncounter(next)
     setMessage('')
-  },[items.length])
+  },[])
   function read(id: string, opts?: {fromQuoteId?: string}) {
     focus.current.stage = document.activeElement?.id || 'stage-clue'
     // A click can land on the outgoing clue during its 150ms exit.
-    const shown = items.findIndex(item => item.kind === 'quote' && item.quoteId === opts?.fromQuoteId)
-    if (shown >= 0) setIndex(shown)
+    if(opts?.fromQuoteId)showEncounter(anchorEncounter(pool.current,encounter.current,'q:'+opts.fromQuoteId))
     setMessage(''); open({kind:'entry',entry:id})
   }
   const backstage = page.kind!=='stage'
   const readerId = page.kind==='stage' ? (coverTurn.current?retainedEntry:null) : page.kind==='entry'||page.kind==='reply'?page.entry:null
   function go(kind:Destination){setQuick(false);if(page.kind!==kind)open({kind})}
+  const needsGuide=session?.scope==='personal' && poolReady && !items.some(item=>item.kind==='quote')
+  const count=useResource(()=>needsGuide?api.entryCount():Promise.resolve(undefined),[needsGuide,attempt])
+  const collect=()=>open({kind:'curate',initialSection:'收日记'})
+  const pick=()=>open({kind:'curate',initialSection:'按篇整理'})
+  useEffect(()=>{
+    if(page.kind==='albums' && page.importOnOpen && session?.writable)replace({kind:'albums'})
+  },[page,session?.writable,replace])
   function readFrom(id:string,para?:string){
     setQuick(false)
     open({kind:'entry',entry:id,via:page.kind,para})
@@ -222,8 +286,7 @@ function Studio() {
   function enterPhoto(photo:string,setId?:string|null){
     if(page.kind==='stage'){
       replace({kind:'stage',photoAnchor:photo,setId})
-      const shown=items.findIndex(c=>c.kind==='photo' && c.photoId===photo && c.setId===setId)
-      if(shown>=0)setIndex(shown)
+      showEncounter(anchorEncounter(pool.current,encounter.current,photoKey(photo,setId)))
       focus.current.stage=document.activeElement?.id || 'stage-clue'
     }
     open({kind:'photo',photo,setId,via:page.kind==='albums'?'albums':'stage'})
@@ -246,8 +309,12 @@ function Studio() {
     try{
       await api.resetFixture()
       entryMarks.current.clear();replyMarks.current.clear();setRetainedEntry(null);setQuery('');setMonth('')
-      setStageEdition(n=>n+1);setIndex(0)
-      wantedClue.current='F001-Q1';refreshPool();reset();setSettingsOpen(false)
+      setStageEdition(n=>n+1)
+      firstDraw.current=true
+      wantedClue.current=undefined
+      pool.current=encounterPool([])
+      showEncounter(emptyEncounter())
+      setItems([]);setPoolReady(false);refreshPool();reset();setSettingsOpen(false)
       notify('已恢复虚构演练集 · 8 篇日记、9 张照片、1 个照片集')
     }catch{setMessage('重置未完成，请再次确认。')}
     finally{setBusy(false)}
@@ -274,32 +341,33 @@ function Studio() {
       </div>
     </header>
     <div className="stage-slot" data-scope={session?.scope} inert={backstage} aria-hidden={backstage}>
-      {items.length ? <SilentStage key={stageEdition} items={items} currentIndex={index} loadEntry={loadEntry} visible={!backstage} onStep={step} onOpenEntry={read}
+      {currentItem ? <SilentStage key={stageEdition} item={currentItem} canStepBack={canStepBack} canStepForward={canStepForward} loadEntry={loadEntry} visible={!backstage && !settingsOpen && !quick} onStep={step} onOpenEntry={read}
+      firstQuoteGuide={needsGuide && count.value!==undefined?{label:count.value?'去挑选第一句':'收下第一篇日记',open:count.value?pick:collect}:undefined}
       onOpenPhoto={enterPhoto} onOpenLookup={()=>go('lookup')} reducedMotion={reduced}/> :
-      session?.scope==='personal' && poolReady && !message ? <RestingCover go={go} collect={()=>open({kind:"curate",initialSection:"收日记"})}/> :
+      session?.scope==='personal' && poolReady && !message ? (count.value!==undefined?<RestingCover count={count.value} read={()=>go('lookup')} collect={collect} pick={pick} photos={()=>open({kind:'albums',importOnOpen:true})}/>:<main className="stage"><p role="status">{count.error??<DelayedStatus>正在清点手稿…</DelayedStatus>}</p></main>) :
       <main className="stage"><p role="status">{message || (poolReady && session?'暂无可偶遇的摘句或照片。':<DelayedStatus>正在打开工作区…</DelayedStatus>)} {message && <button onClick={() => setAttempt(n=>n+1)}>重试</button>}</p></main>}
     </div>
-    <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key="lookup"><Lookup api={api} query={query} setQuery={setQuery} month={month} setMonth={setMonth} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
+    <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key="lookup"><Lookup collect={collect} api={api} query={query} setQuery={setQuery} month={month} setMonth={setMonth} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
     {page.kind==='albums' && <RouteLayer key="albums"><PhotoGallery archiveChanged={archiveChanged} api={api} items={items} open={enterPhoto} returnPlace={galleryReturn}
-      editing={session?.writable?{changed:refreshPool,notify}:undefined}/></RouteLayer>}
+      editing={session?.writable?{changed:refreshPool,notify,initialOpen:page.importOnOpen}:undefined}/></RouteLayer>}
     {page.kind==='photo' && <RouteLayer key="photo"><PhotoView api={api} page={page} replace={replace} read={readFrom}/></RouteLayer>}
-    {page.kind==='curate' && session && <RouteLayer key="curate"><Curation api={api} items={items} changed={refreshPool} notify={notify} initialSection={page.initialSection}/></RouteLayer>}</AnimatePresence>
+    {page.kind==='curate' && session?.writable && <RouteLayer key="curate"><Curation initialSection={page.initialSection} api={api} items={items} changed={refreshPool} notify={notify}/></RouteLayer>}</AnimatePresence>
     <PaperDialog open={quick} className="command-panel" title="快速查阅" onDismiss={()=>setQuick(false)} onClosed={()=>setPaletteReady(false)}>
       {paletteReady && <Palette go={go} read={readFrom}/>}<button onClick={()=>setQuick(false)}>关闭</button></PaperDialog>
     <AnimatePresence>{readerId && <Reader gentle={!!entryVia} items={items} reduced={reduced} key={readerId} returnLabel={innerReturn} api={api} id={readerId} font={font} covered={page.kind==='reply'} departing={!backstage} resume={page.kind==='entry' && page.para?{para:page.para,offset:0,scroll:0}:resume?entryMarks.current.get(readerId):undefined}
       remember={mark => {if(resume && page.kind==='entry')entryMarks.current.set(page.entry,mark)}}
       onReply={(id,from) => {focus.current.reply=from; open({kind:'reply',entry:readerId,reply:id})}} back={leaveArticle}/>}</AnimatePresence>
     <AnimatePresence>{page.kind==='reply' && <ReplyView key={page.reply} resume={resume?replyMarks.current.get(page.reply)?.mark:undefined} remember={mark=>{if(resume)replyMarks.current.set(page.reply,{entry:page.entry,mark})}} id={page.reply} api={api} back={back} backLabel={page.entry?'返回正文':'返回查阅'}/>}</AnimatePresence>
-    {session?.scope==='fixture' && <div className="fixture-label" style={import.meta.env.VITE_PORTABLE_DEMO==='1'?{left:'auto',right:12,transform:'none'}:undefined}>{import.meta.env.VITE_PORTABLE_DEMO==='1'?'虚构演示 · 仅存本地浏览器':'虚构演示资料'}</div>}
+    {session?.scope==='fixture' && <div className={'fixture-label'+(import.meta.env.VITE_PORTABLE_DEMO==='1'?' is-portable':'')}>{import.meta.env.VITE_PORTABLE_DEMO==='1'?'虚构演示 · 仅存本地浏览器':'虚构测试资料'}</div>}
     {message && items.length>0 && !settings.current?.open && <p className="notice" role="status">{message}</p>}
     <PaperDialog dialogRef={settings} open={settingsOpen} className="settings-panel" title="阅读设置"
       onDismiss={()=>setSettingsOpen(false)} onClosed={()=>{askReset(false);setSettingsReady(false)}}>
       {settingsReady && <div key="settings-content">
       <div className="dialog-heading"><h2 id="settings-title">阅读设置</h2><button aria-label="关闭设置" onClick={()=>setSettingsOpen(false)}>×</button></div>
+      {storage.degraded && <p className="settings-storage-note">当前修改仅本次打开有效、刷新后会丢失。</p>}
       <fieldset disabled={!prefsReady}><legend>正文字体</legend><div className="font-options">{fonts.map((name,i)=><button key={name} aria-pressed={font===i} onClick={()=>changePrefs({font:i})}>{name}</button>)}</div></fieldset>
       <label className="resume-option"><input type="checkbox" disabled={!prefsReady} checked={resume} onChange={e=>changePrefs({resume:e.target.checked})}/> 短暂折返时续读原段</label>
       <p className="reading-hint">阅读正文时，静置 7 秒或按 F 进入留白。移动鼠标或滚动即可唤回。</p>
-      <Disclosure className="sampling" label="偶遇权重与抽样预览"><Simulation api={api}/></Disclosure>
       {session?.scope==='fixture' && <div className="reset-fixture"><PanelSwap identity={String(confirmReset)}>
         {confirmReset?<div role="group" aria-label="确认重置虚构演练集"><p>恢复初始演练集会清除新增条目、照片登记与整理结果。已选图片的只读副本及阅读偏好会保留。</p>
           <button disabled={busy} onClick={()=>askReset(false)}>取消</button><button disabled={busy} onClick={resetFixture}>确认重置</button></div>:
@@ -308,8 +376,15 @@ function Studio() {
       {session?.writable && <Disclosure className="archive-bin" label="暂存箱（已移出）"><BinList api={api} changed={archiveChanged} notify={notify}/></Disclosure>}
       {message && <p role="status">{message}{!prefsReady && <button onClick={()=>setAttempt(n=>n+1)}>重试读取设置</button>}</p>}
     </div>}</PaperDialog>
+    {storage.writeFailed && <p className="storage-warning" role="alert" data-storage-degraded={storage.reason}>{storage.reason==='quota'?'当前浏览器本地存储空间已满':'当前浏览器限制本地写入'}，修改仅本次打开有效、刷新后会丢失，请勿在此存放真实日记。</p>}
     <SaveToast notice={notice} close={clearNotice} host={settingsOpen?settings.current:null}/>
     </TrashControls>
   </div></ArchiveRevision.Provider>
+}
+declare global {
+  interface Window {
+    pywebview?: {api?: {set_caption_tone?: (tone: 'stage' | 'paper' | 'reply') => Promise<boolean>
+      toggle_fullscreen?: () => Promise<boolean>}}
+  }
 }
 createRoot(document.getElementById('root')!).render(<Studio/>)

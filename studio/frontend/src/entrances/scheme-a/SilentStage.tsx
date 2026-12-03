@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion, useIsPresent, type Variants } from 'framer-motion'
 import type { DiscoveryItem, EntranceProps } from '../types'
-import { displayDate } from '../../core/displayDate'
+import { displayDate, displayPhotoDate } from '../../core/displayDate'
+import {clueKey} from '../../core/encounter'
 import { MagneticAnchor } from './MagneticAnchor'
 import {useQuoteTurn,quoteClass} from './quoteTurn'
 import { DirectionalButton } from './DirectionalButton'
@@ -47,34 +48,46 @@ function QuoteSpread({item,direction,loadEntry,open,reduced,visible}:{
 }
 
 function PhotoSpread({ item, open }: { item: Photo; open: () => void }) {
+  const date=displayPhotoDate(item.dateHint)
   return <>
     <div className="photo-board" style={{ '--image-ratio': item.width / item.height } as CSSProperties}>
       <button id="stage-clue" className="photo-mat" data-stack={item.setId ? 'set' : 'single'} onClick={open}>
         <span className="photo-inner"><img src={item.imageUrl} width={item.width} height={item.height} alt="舞台照片"/></span>
       </button>
     </div>
+    {date && <p className="photo-date"><i aria-hidden="true"/><span>{date}</span></p>}
     <div className="stage-action"><DirectionalButton lit={false} onOpen={open} label={item.setId ? '浏览照片集' : '查看照片'}/></div>
   </>
 }
 
-export function SilentStage({ items, currentIndex, onStep, onOpenEntry, onOpenPhoto, loadEntry, visible, reducedMotion }: EntranceProps) {
-  const item = items[currentIndex]
+export function SilentStage({ item, canStepBack, canStepForward, onStep, onOpenEntry, onOpenPhoto, loadEntry, visible, reducedMotion, firstQuoteGuide }: EntranceProps) {
   const [direction, setDirection] = useState(1)
   const stage = useRef<HTMLElement>(null)
-  const step = useCallback((d: -1 | 1) => { setDirection(d);onStep(d) }, [onStep])
+  const lastStep = useRef(-Infinity)
+  const step = useCallback((d: -1 | 1) => {
+    if ((d === -1 && !canStepBack) || (d === 1 && !canStepForward)) return
+    setDirection(d)
+    onStep(d)
+  }, [canStepBack,canStepForward,onStep])
   useEffect(() => {
     const element = stage.current
     if (!element) return
     const inactive = () => element.closest('[inert]') || document.querySelector('dialog[open]')
-    let lastWheel = -Infinity, lastStep = -Infinity, distance = 0
+    let lastWheel = -Infinity, distance = 0
     function wheel(e: WheelEvent) {
       if (inactive() || e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
       const now = performance.now()
       if (now - lastWheel > 160) distance = 0
       lastWheel = now
-      if (now-lastStep<135) return
+      if (now-lastStep.current<135) return
       distance += e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1)
-      if (Math.abs(distance) >= 12) { step(distance > 0 ? 1 : -1); distance = 0; lastStep = now }
+      if (Math.abs(distance) >= 12) {
+        const d = distance > 0 ? 1 : -1
+        distance = 0
+        if ((d === -1 && !canStepBack) || (d === 1 && !canStepForward)) return
+        step(d)
+        lastStep.current = now
+      }
     }
     function key(e: KeyboardEvent) {
       if (inactive() || e.altKey || e.ctrlKey || e.metaKey) return
@@ -83,22 +96,22 @@ export function SilentStage({ items, currentIndex, onStep, onOpenEntry, onOpenPh
     element.addEventListener('wheel', wheel, { passive: true })
     window.addEventListener('keydown', key)
     return () => { element.removeEventListener('wheel', wheel); window.removeEventListener('keydown', key) }
-  }, [step])
-  if (!item) return null
+  }, [step,canStepBack,canStepForward])
   return <main ref={stage} className="stage cover-stage">
     <div className="stage-surround" aria-hidden="true"/>
     <div className="stage-gallery">
       <AnimatePresence initial={false} mode="wait" custom={direction}>
         {item.kind==='quote'?<QuoteSpread key="book" item={item} direction={direction}
           open={onOpenEntry} loadEntry={loadEntry} reduced={reducedMotion} visible={visible}/>:
-          <motion.div key={item.photoId} className="stage-spread photo-spread" data-clue-id={item.photoId}
+          <motion.div key={clueKey(item)} className="stage-spread photo-spread" data-clue-id={item.photoId}
             custom={direction} variants={reducedMotion?stillClue:turnClue} initial="enter" animate="still" exit="leave">
             <PhotoSpread item={item} open={()=>onOpenPhoto(item.photoId,item.setId)}/>
           </motion.div>}
       </AnimatePresence>
     </div>
-    <div className="stage-footer"><span className="folio"><span className="folio-current"><AnimatePresence initial={false} mode="popLayout"><motion.span key={currentIndex} exit={{opacity:0}} initial={reducedMotion?false:{y:direction*5,opacity:.4}} animate={{y:0,opacity:1}} transition={{duration:reducedMotion?0:.16,ease:PAPER_EASE}}>{String(currentIndex+1).padStart(2,'0')}</motion.span></AnimatePresence></span> <i>/</i> {String(items.length).padStart(2,'0')}</span>
-      <div className="steps"><button onClick={() => step(-1)} aria-label="上一条">↑</button><button onClick={() => step(1)} aria-label="下一条">↓</button></div>
+    <div className="stage-footer">
+      {firstQuoteGuide && <button className="first-quote-guide" onClick={firstQuoteGuide.open}>{firstQuoteGuide.label} →</button>}
+      <div className="steps"><button onClick={() => step(-1)} disabled={!canStepBack} aria-label="上一条" title={canStepBack?'回看上一条':'已是本轮第一条'}>↑</button><button onClick={() => step(1)} disabled={!canStepForward} aria-label="下一条" title="偶遇下一条">↓</button></div>
     </div>
   </main>
 }

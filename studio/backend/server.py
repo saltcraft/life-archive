@@ -85,6 +85,7 @@ def fixture_get(c, path, args, root):
         return random_pool.simulate(c,value("mode","equal_entry"),int(value("seed","24")))
     if path == "discovery":
         quotes = db.rows(c,"""SELECT q.quote_id,q.entry_id,q.quote_text,q.para_id,q.char_end,e.entry_date,
+                              coalesce(q.weight_override, 1) AS weight_override,
                               (SELECT count(*) FROM entries WHERE deleted_at IS NULL) AS entry_count,
                               EXISTS(SELECT 1 FROM entry_ai_links l WHERE l.entry_id=q.entry_id
                                      AND l.link_status='linked' AND l.response_id IS NOT NULL) AS linked,
@@ -203,10 +204,15 @@ class Application:
 
     def dispatch(self, env):
         full = env["PATH_INFO"]
-        if env.get("HTTP_HOST") != self.host or not full.startswith(self.prefix):
+        if env.get("HTTP_HOST") != self.host:
+            raise KeyError("route")
+        method = env["REQUEST_METHOD"]
+        if method == "GET" and full in ("/favicon.ico", self.prefix + "favicon.ico"):
+            from . import app_icon
+            return "200 OK", ("image/x-icon", app_icon.ico_bytes())
+        if not full.startswith(self.prefix):
             raise KeyError("route")
         path = full[len(self.prefix):]
-        method = env["REQUEST_METHOD"]
         if method in ("POST","PATCH","DELETE","PUT"):
             with self.write_lock:
                 return self.write(env, path)

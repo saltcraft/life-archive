@@ -46,7 +46,9 @@ const Line=memo(function Line({p,n,ranges}:{p:Paragraph;n:number;ranges:Interval
     <p data-para-body={p.para_id}>{parts}{chars.slice(at).join('')}</p></div>
 })
 function body(node:Node){return (node instanceof Element?node:node.parentElement)?.closest<HTMLElement>('[data-para-body]')}
-export function QuoteWindow({entry,items,para,activate,confirm,remove}:{entry:Entry;items:DiscoveryItem[];para:string;activate:(id:string)=>void;
+type Neighbour=import('./types/archive').EntrySummary
+export type EntryNavigation={prevEntry?:Neighbour;nextEntry?:Neighbour;switchEntry:(id:string)=>void}
+export function QuoteWindow({entry,items,para,activate,confirm,remove,prevEntry,nextEntry,switchEntry}:EntryNavigation & {entry:Entry;items:DiscoveryItem[];para:string;activate:(id:string)=>void;
   remove:(q:CollectedQuote)=>void;confirm:(s:Slice,n:number)=>Promise<string|undefined>}){
   const view=useRef<HTMLDivElement>(null),bar=useRef<HTMLDivElement>(null),pulse=useRef<Animation|null>(null)
   const marks=useMemo(()=>highlights(entry,items),[entry,items])
@@ -113,9 +115,9 @@ export function QuoteWindow({entry,items,para,activate,confirm,remove}:{entry:En
     window.addEventListener('keydown',key,true);return ()=>window.removeEventListener('keydown',key,true)
   },[slice,cross,confirm])
   return <section className="quote-window" aria-label="在原文中划选"><div className="para-bar" ref={bar} data-current={para}>
-    <button type="button" disabled={index<=0} onClick={()=>jump(index-1)}>‹ 上一段</button>
+    <button type="button" disabled={!prevEntry} title={prevEntry && prevEntry.entry_date+' · '+(prevEntry.title_raw??prevEntry.entry_id)} onClick={()=>prevEntry && switchEntry(prevEntry.entry_id)}>‹ 上一篇</button>
     <PaperSelect label="段号快跳" options={options} value={para} display={'第 '+(index+1)+' / 共 '+rows.length+' 段'} change={id=>jump(rows.findIndex(p=>p.para_id===id))}/>
-    <button type="button" disabled={index>=rows.length-1} onClick={()=>jump(index+1)}>下一段 ›</button></div>
+    <button type="button" disabled={!nextEntry} title={nextEntry && nextEntry.entry_date+' · '+(nextEntry.title_raw??nextEntry.entry_id)} onClick={()=>nextEntry && switchEntry(nextEntry.entry_id)}>下一篇 ›</button></div>
     <div ref={view} className="quote-scroll" tabIndex={0} role="region" aria-label="日记全文划选" onPointerDown={e=>{
       setPicked([]);const id=(e.target as Element).closest<HTMLElement>('[data-line]')?.dataset.line;if(id)activate(id)
     }} onClick={e=>{

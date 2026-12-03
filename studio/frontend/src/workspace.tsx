@@ -37,7 +37,7 @@ function monthOf(date?:string){
   const m=date?.match(/(\d{4})\D+(\d{1,2})/)
   return m?m[1]+'-'+m[2].padStart(2,'0'):'日期未详'
 }
-export function Lookup({api,query,setQuery,month,setMonth,read,readOrphan}:{api:DataAdapter;query:string;setQuery:(s:string)=>void;
+export function Lookup({collect,api,query,setQuery,month,setMonth,read,readOrphan}:{collect:()=>void;api:DataAdapter;query:string;setQuery:(s:string)=>void;
   month:string;setMonth:(s:string)=>void;readOrphan:(id:string)=>void;read:(id:string,para?:string)=>void}) {
   const orphans=useResource(()=>api.orphans(),[])
   const list=useResource(()=>api.entries(),[])
@@ -47,7 +47,7 @@ export function Lookup({api,query,setQuery,month,setMonth,read,readOrphan}:{api:
   return <Sheet title="查阅"><div className="work-fields"><label>原文字句<span className="lookup-input"><input autoFocus autoComplete="off" spellCheck={false} type="search" value={query} onChange={e=>setQuery(e.target.value)}/></span></label>
     <PaperSelect label="年月" value={month} change={setMonth} options={[['','全部年月'],...months.map(m=>[m,m] as const)]}/></div>
     {list.error || hits.error}
-    {list.value?.length===0 && <p>档案里还没有手稿，可前往「整理 → 收日记」写下第一篇。</p>}
+    {!list.pending && !list.error && !entries.length && !query && !month && <div className="empty-manuscripts"><p>档案里还没有手稿。</p><button onClick={collect}>收下第一篇日记</button></div>}
     {months.filter(m=>!month||month===m).map(m=>{
       const rows=entries.filter(e=>monthOf(e.entry_date)===m && (!query||hits.value?.some(h=>h.entry_id===e.entry_id)))
       return rows.length>0 && <section key={m}><h2>{m}</h2>{rows.map(e=><article className="work-row" key={e.entry_id}>
@@ -56,7 +56,7 @@ export function Lookup({api,query,setQuery,month,setMonth,read,readOrphan}:{api:
         {query && hits.value?.filter(h=>h.entry_id===e.entry_id).map(h=><button className="hit" key={h.para_id} onClick={()=>read(e.entry_id,h.para_id)}>第 {h.seq_no} 段　{h.text_raw}</button>)}
       </article>)}</section>
     })}
-    {entries.length>0 && query && hits.value && !hits.value.some(h=>!month||entries.some(e=>e.entry_id===h.entry_id&&monthOf(e.entry_date)===month)) && <p>没有找到匹配的原段。</p>}
+    {query && hits.value && !hits.value.some(h=>!month||entries.some(e=>e.entry_id===h.entry_id&&monthOf(e.entry_date)===month)) && <p>没有找到匹配的原段。</p>}
     {!month && !query && orphans.value?.length ? <section><h2>独立历史回应</h2>{orphans.value.map(r=><article key={r.response_id} className="work-row"><small>{r.response_id} · {r.note}</small><button onClick={()=>readOrphan(r.response_id)}>{r.title_raw}</button></article>)}</section>:null}
     {orphans.error}
   </Sheet>

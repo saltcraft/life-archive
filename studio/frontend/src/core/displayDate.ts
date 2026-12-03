@@ -1,3 +1,16 @@
+export function displayPhotoDate(raw?:string|null) {
+  const value=raw?.trim()??''
+  const parts=/^(\d{4})(?:[-/.年](\d{1,2})(?:[-/.月](\d{1,2}))?)?(?:[年月日])?(?:T[\d:.+\-Z]+)?$/u.exec(value)
+  if(!parts)return ''
+  const [,year,month,day]=parts
+  if(!month)return year
+  const mm=month.padStart(2,'0')
+  if(!day)return Number(month)>=1&&Number(month)<=12?year+' · '+mm:''
+  const iso=year+'-'+mm+'-'+day.padStart(2,'0')
+  const formatted=displayDate(iso)
+  return formatted===iso?'':formatted
+}
+
 /** Format complete entry dates at the point of display. Keep any original annotation verbatim. */
 export function displayDate(raw:string) {
   const parts=/^(\d{4})(?:年(\d{1,2})月(\d{1,2})日|[-/.](\d{1,2})[-/.](\d{1,2}))(\s*(?:[（(].*)?)$/u.exec(raw)

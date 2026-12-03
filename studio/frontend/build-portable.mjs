@@ -11,7 +11,8 @@ const args = process.argv.slice(2)
 if (args.length && (args.length !== 2 || args[0] !== '--out' || !args[1].trim() || args[1].startsWith('--'))) {
   throw Error('Usage: npm run build:portable-demo -- [--out FILE]')
 }
-const target = path.resolve(root, args[1] || process.env.LA_PORTABLE_OUT || 'portable_demo/life-archive-demo-v1.1.0.html')
+const pkg = JSON.parse(await readFile(path.join(frontend, 'package.json'), 'utf8'))
+const target = path.resolve(root, args[1] || process.env.LA_PORTABLE_OUT || `portable_demo/life-archive-demo-v${pkg.version}.html`)
 const output = path.dirname(target)
 async function inspect(file) {
   try {

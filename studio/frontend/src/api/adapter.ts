@@ -24,7 +24,11 @@ export interface ArchiveItem {kind:ArchiveKind;id:string;title?:string|null}
 export interface BinItem extends ArchiveItem {deleted_at:string;purging:number;protected_history?:number}
 export type ArchiveOperation={action:'move';item:ArchiveItem}|{action:'restore'|'purge';item:BinItem}
 export type OnArchiveChange = (clueId?:string)=>void
+export type StorageDegradedReason = 'blocked' | 'quota' | 'failed'
+export type StorageStatus = {degraded:boolean; reason?:StorageDegradedReason; writeFailed?:boolean}
 export interface DataAdapter {
+  storageStatus?():StorageStatus
+  onStorageStatusChange?(listener:(status:StorageStatus)=>void):()=>void
   moveBatch(items:ArchiveItem[]):Promise<{moved:number}>
   restoreAll():Promise<{restored:number;skipped:number}>
   purgeAll():Promise<{purged:number}>

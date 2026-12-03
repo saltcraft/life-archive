@@ -9,7 +9,7 @@ import {useResource} from './workspace'
 const destinations=[['single','独立散照'],['new','新建照片集'],['existing','已有照片集']] as const
 const precisions=[['unknown','未注明'],['year','年'],['month','年月'],['exact','年月日']] as const
 const limits='每次可选 1–12 张 JPG、PNG 或 WebP，每张至多 12 MiB，合计至多 24 MiB。'
-export type ImportProps={api:DataAdapter;changed:OnArchiveChange;notify:(message:string)=>void}
+export type ImportProps={initialOpen?:boolean;api:DataAdapter;changed:OnArchiveChange;notify:(message:string)=>void}
 
 function Thumbnail({file}:{file:File}){
   const ref=useRef<HTMLImageElement>(null)
@@ -86,10 +86,10 @@ function ImportForm({api,changed,complete,busy,setBusy}:Pick<ImportProps,'api'|'
   </form>
 }
 
-export function PhotoImport({toolbar,selectDestination,...props}:ImportProps & {
+export function PhotoImport({toolbar,selectDestination,initialOpen=false,...props}:ImportProps & {
   toolbar:(toggle:ReactNode)=>ReactNode;selectDestination:(setId:string|null)=>void
 }){
-  const [open,setOpen]=useState(false),[mounted,setMounted]=useState(false),[busy,setBusy]=useState(false)
+  const [open,setOpen]=useState(initialOpen),[mounted,setMounted]=useState(initialOpen),[busy,setBusy]=useState(false)
   const imported=useRef<ImportReceipt|null>(null)
   function dismiss(){if(!busy)setOpen(false)}
   return <>{toolbar(<button className="import-toggle" type="button" aria-haspopup="dialog"

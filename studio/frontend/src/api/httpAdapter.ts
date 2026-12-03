@@ -5,7 +5,7 @@ import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
 type WireClue =
   | { kind: 'quote'; entry_id: string; quote_id: string; quote_text: string; entry_date: string
-      para_id: string; char_end: number; entry_count: number; linked: boolean | number }
+      para_id: string; char_end: number; entry_count: number; linked: boolean | number; weight_override?: number }
   | { kind: 'photo'; photo_id: string; set_id: string | null; width: number; height: number; has_inner_margin: number; taken_date_raw: string | null }
 
 export class HttpAdapter implements DataAdapter {
@@ -62,19 +62,10 @@ export class HttpAdapter implements DataAdapter {
   image(id: string) { return new URL('images/' + encodeURIComponent(id), this.base).href }
   async discovery(): Promise<DiscoveryItem[]> {
     const rows = await this.json<WireClue[]>('discovery')
-    const quotes: DiscoveryItem[] = [], photos: DiscoveryItem[] = []
-    for (const r of rows) {
-      if (r.kind === 'quote') quotes.push({kind: 'quote', quoteId: r.quote_id, entryId: r.entry_id, quoteText: r.quote_text,
-        entryDate: r.entry_date, paraId:r.para_id, charEnd:r.char_end, entryCount:r.entry_count, linked:!!r.linked})
-      else photos.push({kind: 'photo', photoId: r.photo_id, setId: r.set_id, width: r.width, height: r.height,
-        hasInnerMargin: !!r.has_inner_margin, imageUrl: this.image(r.photo_id), dateHint:r.taken_date_raw})
-    }
-    const clues: DiscoveryItem[] = []
-    for (let i = 0; i < Math.max(quotes.length, photos.length); i++) {
-      if (quotes[i]) clues.push(quotes[i])
-      if (photos[i]) clues.push(photos[i])
-    }
-    return clues
+    return rows.map(r=>r.kind==='quote'?{kind:'quote',quoteId:r.quote_id,entryId:r.entry_id,quoteText:r.quote_text,
+      entryDate:r.entry_date,paraId:r.para_id,charEnd:r.char_end,entryCount:r.entry_count,linked:!!r.linked,weightOverride:r.weight_override}:
+      {kind:'photo',photoId:r.photo_id,setId:r.set_id,width:r.width,height:r.height,
+        hasInnerMargin:!!r.has_inner_margin,imageUrl:this.image(r.photo_id),dateHint:r.taken_date_raw})
   }
   search(q:string) {return this.json<Hit[]>('search?q='+encodeURIComponent(q))}
   albums() {return this.json<AlbumSummary[]>('sets')}

@@ -1,4 +1,5 @@
-.studio:not(.page-stage):not([data-paper-turn]) .stage-slot{visibility:hidden}
+.stage-slot[aria-hidden=true]{display:none}
+.studio[data-paper-turn] .stage-slot{display:block}
 .work-sheet,.photo-view{position:fixed;inset:var(--header-height) 0 0;background:#f5f3ee;overflow:auto;color:#263b31}
 .work-sheet{scrollbar-gutter:stable;overflow-anchor:none}
 .work-column{max-width:850px;margin:auto;padding:clamp(28px,5vw,68px) clamp(18px,5vw,60px) 80px}
@@ -6,7 +7,7 @@
 .work-column h2,.command-panel h2{font:normal 22px/1.6 SimSun,serif;margin:24px 0 10px}
 .work-column small{color:#626c62;font-size:12px}
 .work-fields,.work-tabs,.viewer-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
-.work-tabs button,.viewer-controls button,.work-form button,.work-column>button{border:1px solid #b9c4b9;border-radius:18px;padding:5px 15px;line-height:1.6;color:#254837}
+.work-tabs button,.viewer-controls button,.work-form button,.empty-manuscripts button,.work-column>button{border:1px solid #b9c4b9;border-radius:18px;padding:5px 15px;line-height:1.6;color:#254837}
 .work-tabs button[aria-pressed=true]{background:#284d39;color:#fff}
 .work-sheet label{display:grid;gap:5px;font-size:13px;margin:10px 0;color:#515f53}
 .work-form,.work-fields>*{min-width:0}
@@ -25,19 +26,20 @@
 .command-panel{max-height:75dvh;overflow:auto}.command-panel .work-tabs{margin:14px 0}
 .source-detail img{max-width:100%;height:auto}
 @keyframes desk-arrival{from{opacity:.12;transform:translateY(7px)}to{opacity:1;transform:none}}
-.lookup-input{display:block;position:relative}.lookup-input::after{content:"";pointer-events:none;position:absolute;bottom:0;inset-inline:1px;height:1px;background:#3f6550;transform-origin:left;animation:ink-line .2s var(--ease-paper) both}
-@keyframes ink-line{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.lookup-input{display:block;position:relative}.lookup-input input{border:1px solid #b8c2b4;border-radius:5px;transition:border-color .16s var(--ease-paper)}
+.lookup-input input:focus,.lookup-input input:focus-visible{border-color:#6b8875;outline-offset:2px}
+.storage-warning{pointer-events:none;position:fixed;z-index:5;top:70px;right:12px;max-width:min(30em,calc(100vw - 24px));margin:0;padding:8px 12px;background:#fbf3e3;color:#684b25;border:1px solid #c5aa81;border-radius:5px;font-size:12px}
+.save-toast[data-tone=warn] .toast-check{background:#8d632c;color:white}
 .settings-panel{background:rgb(246 244 235 / 93%);backdrop-filter:blur(9px);max-height:calc(100dvh - 42px);overflow:auto;border:1px solid #b7c0ad;border-radius:12px;box-shadow:0 16px 62px #253c292b}
 .settings-panel::backdrop{background:rgb(39 53 42 / 14%)}
-.sampling{border-top:1px solid #cbd0c2;margin-top:20px;padding-top:12px;color:#536951}
-.sampling summary{cursor:pointer;font-size:12px}.sampling h2{font:18px/1.5 "STSong",SimSun,serif;margin:15px 0 5px}
-.sampling table{width:100%;border-collapse:collapse;font-size:12px}.sampling :is(th,td){text-align:left;border-bottom:1px solid #d4d9cc;padding:5px}.sampling details,.sampling p{margin-top:9px}
 .save-toast{position:fixed;z-index:5;bottom:clamp(24px,6vh,62px);left:50%;translate:-50% 0;display:flex;gap:10px;align-items:center;padding:10px 13px;max-width:min(92vw,540px);width:max-content;color:#32523d;background:#f6f5eb;border:1px solid #bcc7b5;border-radius:7px;box-shadow:0 5px 24px #293e2c20;font:14px/1.5 "STSong",SimSun,serif}
+dialog .save-toast{max-width:calc(100% - 24px);bottom:16px}
+.settings-storage-note{margin:-8px 0 14px;padding:7px 10px;border-radius:5px;background:#fbf3e3;border:1px solid #d4be9b;color:#684b25;font-size:12px;line-height:1.5}
 .save-toast>span:nth-child(2){display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .save-toast{pointer-events:none}.save-toast button{pointer-events:auto;padding:3px 5px;font-size:17px}.toast-check{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#dfe8db;color:#284f36;animation:check-arrival .16s var(--ease-paper)}
 @keyframes check-arrival{from{opacity:0;transform:rotate(-12deg) scale(.6)}to{opacity:1;transform:none}}
 @media(prefers-reduced-transparency:reduce){.settings-panel{backdrop-filter:none;background:#f6f4eb}}
-@media(prefers-reduced-motion:reduce){.work-column,.mounted-photo,.settings-panel[open],.lookup-input::after,.toast-check{animation:none}}
+@media(prefers-reduced-motion:reduce){.work-column,.mounted-photo,.settings-panel[open],.toast-check{animation:none}}
 
 
 .photo-import{margin:14px 0}.photo-import button,.reset-fixture button{border:1px solid #b8c3b5;border-radius:15px;color:#36543e;padding:5px 13px}

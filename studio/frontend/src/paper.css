@@ -56,6 +56,10 @@
   .reminder-row:is(:hover,:focus-within) .reminder-action {opacity:1;transform:none}
 }
 .quote-window {background:var(--field-paper);border:1px solid #c8cfbf;border-radius:7px;position:relative}
+.quote-invitation,.empty-manuscripts{color:var(--muted);font-family:"STZhongsong","STSong",serif}
+.quote-invitation{margin:-2px 0 14px;font-size:13.5px;line-height:1.7;letter-spacing:.04em}
+.empty-manuscripts{margin:16px 0 24px;padding:18px 20px;background:var(--paper)}
+.stage-footer .first-quote-guide{font-size:12px;color:var(--muted);border:0;background:transparent;padding:2px 4px}
 .para-bar {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid #d9dfd2}
 .para-bar .paper-field {margin:0;min-width:0;flex:1;max-width:22rem}
 .para-bar .field-name {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
@@ -93,8 +97,6 @@
 @keyframes edge-arrival {from{transform:scaleY(.2)}}
 .delayed-status {animation:status-arrival .18s var(--ease-paper)}
 @keyframes status-arrival {from{opacity:0}}
-.studio:not([data-paper-turn]) .stage-slot {transition:opacity .18s var(--ease-paper),visibility 0s linear}
-.studio:not(.page-stage):not([data-paper-turn]) .stage-slot {opacity:0;transition:opacity .15s var(--ease-exit),visibility 0s linear .15s}
 .work-tabs button,.work-form button,.steps button,.work-row {transition:color .15s var(--ease-paper),background-color .15s var(--ease-paper),border-color .15s var(--ease-paper),scale .15s var(--ease-paper)}
 @media(hover:hover) {
   .work-tabs button:not(:disabled):hover,.work-form button:not(:disabled):hover,.steps button:hover {border-color:#889f87}

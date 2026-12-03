@@ -79,6 +79,8 @@ export function turnPaper(studio: HTMLElement, way: 'enter' | 'return', onEnd: (
   const edge = reader?.querySelector<HTMLElement>('.reader-edge')
   if (!stage || !book || !pages || !reader || !content || !edge) { onEnd(); return }
 
+  // The inactive stage has no layout. Expose it for this turn before measuring the book.
+  studio.dataset.paperTurn = way
   const cover = book.getBoundingClientRect(), line = edge.getBoundingClientRect()
   const atLine = `translate(${line.x-cover.x}px,${line.y-cover.y}px) scale(${line.width/cover.width},${line.height/cover.height})`
   const moving = document.createElement('div')
@@ -94,7 +96,6 @@ export function turnPaper(studio: HTMLElement, way: 'enter' | 'return', onEnd: (
   spine.className = 'turn-spine'
   moving.append(copy, spine)
   document.body.append(moving)
-  studio.dataset.paperTurn = way
 
   const timing: KeyframeAnimationOptions = { duration:way === 'enter' ? 700 : 550, direction:way === 'enter' ? 'normal' : 'reverse', fill:'both' }
   const travel = moving.animate([

@@ -1,5 +1,5 @@
 export type Scope = 'fixture' | 'personal'
-export interface Session { scope: Scope; writable: boolean; label: string | null; session_token: string; allow_scope_switch: boolean }
+export interface Session { scope: Scope; writable: boolean; label: string | null; session_token: string }
 export interface EntrySummary { entry_id: string; title_raw?: string; entry_date?:string; backfill_note?:string; written_time_raw?:string }
 export interface Entry extends EntrySummary {
   title_raw: string; entry_date: string

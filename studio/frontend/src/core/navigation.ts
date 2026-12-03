@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from '
 import {newId} from './newId'
 
 export type Desk = 'lookup' | 'albums' | 'curate'
-export type Page = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Desk; initialSection?:'收日记'} | {kind:'photo'; photo:string; setId?:string|null; via?:'stage'|'albums'} | {kind:'entry'; entry: string; via?:string; para?:string} | {kind:'reply'; entry?: string; reply: string}
+export type Page = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Desk; initialSection?:'收日记'|'按篇整理'; importOnOpen?:boolean} | {kind:'photo'; photo:string; setId?:string|null; via?:'stage'|'albums'} | {kind:'entry'; entry: string; via?:string; para?:string} | {kind:'reply'; entry?: string; reply: string}
 function nativeState(){try{return history.state}catch{return null}}
 const readPage = (): Page => nativeState()?.laPage ?? {kind:'stage'}
 export function usePage(root:RefObject<HTMLElement|null>) {

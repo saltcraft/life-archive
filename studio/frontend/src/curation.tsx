@@ -1,7 +1,7 @@
 import {useRef,useState} from 'react'
 import {AnimatePresence,motion} from 'framer-motion'
 import {PaperDatePicker,PaperSelect} from './PaperFields'
-import {QuoteWindow,type CollectedQuote} from './QuoteWindow'
+import {QuoteWindow,type CollectedQuote,type EntryNavigation} from './QuoteWindow'
 import {enterPaper,exitPaper} from './motion/motionTokens'
 import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
 import {newId} from './core/newId'
@@ -17,10 +17,10 @@ import {trimTrailingBlankParagraphs} from './core/paragraphs'
 type Save=(payload:Record<string,unknown>,confirmation?:string)=>Promise<string|undefined>
 type Fact='no_quote_ok'|'no_ai_ok'
 const sections=[['提醒','提醒'],['收日记','收日记'],['按篇整理','按篇整理']] as const
-const views=[['待整理','待整理'],['已确认','已确认'],['按事实查全','按事实查全']] as const
+const views=[['待整理','待整理'],['暂不处理','暂不处理'],['全部符合','全部符合']] as const
 const facts:readonly (readonly [Fact,string])[]=[['no_quote_ok','未摘句'],['no_ai_ok','未关联回应']]
 
-export function Curation({api,items,changed,notify,initialSection='提醒'}:{initialSection?:'提醒'|'收日记';api:DataAdapter;items:DiscoveryItem[];changed:OnArchiveChange;notify:(s:string)=>void}) {
+export function Curation({api,items,changed,notify,initialSection='提醒'}:{initialSection?:'提醒'|'收日记'|'按篇整理';api:DataAdapter;items:DiscoveryItem[];changed:OnArchiveChange;notify:(s:string)=>void}) {
   const [selected,select]=useState(''), [message,say]=useState('')
   const [busy,setBusy]=useState(false), [section,setSection]=useState<string>(initialSection)
   const request=useRef({signature:'',key:'',busy:false})
@@ -28,6 +28,9 @@ export function Curation({api,items,changed,notify,initialSection='提醒'}:{ini
   const lists=queue.value??queue.lastValue
   const entry=useResource(()=>selected?api.entry(selected):Promise.resolve(null),[selected])
   const visible=selected?(entry.value??(entry.pending?entry.lastValue:null)):null
+  const entries=lists?.entries??[]
+  const position=entries.findIndex(e=>e.entry_id===visible?.entry_id)
+  const switchEntry=(id:string)=>{select(id);say('')}
   const save:Save=async (payload,confirmation)=>{
     const job=request.current
     if(job.busy)return
@@ -40,6 +43,7 @@ export function Curation({api,items,changed,notify,initialSection='提醒'}:{ini
       const clue=payload.kind==='quote'||payload.kind==='confirm_quote'?result.id:payload.kind==='photo_link'?String(payload.photo_id):undefined
       changed(clue)
       if(confirmation) notify(confirmation)
+      else if(api.storageStatus?.().writeFailed)notify('日记已在本页收下')
       else say('已保存')
       return result.id
     }catch{say('保存失败，可再次提交。')}
@@ -52,8 +56,9 @@ export function Curation({api,items,changed,notify,initialSection='提醒'}:{ini
       {section==='提醒' && lists && <Reminders queue={lists} save={save} edit={id=>{select(id);setSection('按篇整理')}}/>}
       {section==='按篇整理' && <><PaperSelect label="选择篇目" searchable value={selected} change={id=>{select(id);say('')}}
         options={[['','请选择'],...(lists?.entries??[]).map(e=>[e.entry_id,e.entry_date+' · '+e.title_raw] as const)]}/>{entry.error}
+        {lists && !entries.length && <div className="empty-manuscripts"><p>收下手稿后，就可以在这里挑选摘句。</p><button onClick={()=>setSection('收日记')}>收下第一篇日记</button></div>}
         {visible && <fieldset className="entry-tools" disabled={visible.entry_id!==selected} aria-busy={visible.entry_id!==selected}>
-          <EntryTools key={visible.entry_id} entry={visible} api={api} items={items} save={save} candidates={lists?.candidates??[]}/>
+          <EntryTools prevEntry={position > 0 ? entries[position - 1] : undefined} nextEntry={position >= 0 ? entries[position + 1] : undefined} switchEntry={switchEntry} key={visible.entry_id} entry={visible} api={api} items={items} save={save} candidates={lists?.candidates??[]}/>
           <span style={{marginInlineStart:18}}><MoveOut item={{kind:'entry',id:visible.entry_id,title:visible.title_raw}} done={()=>select('')}/></span></fieldset>}</>}
     </PanelSwap></fieldset>
     </Sheet>
@@ -71,12 +76,12 @@ function Reminders({queue,edit,save}:{queue:Queue;edit:(id:string)=>void;save:Sa
   const rows=queue.entries.filter(e=>{
     const dismissed=queue.dismissed.some(d=>d.entry_id===e.entry_id&&d.dismiss_kind===fact)
     const missing=fact==='no_quote_ok'?!e.has_quote:!e.has_ai
-    if(view==='已确认')return dismissed
-    return missing && (view==='按事实查全'||(!dismissed && !(fact==='no_ai_ok'&&e.confirmed_none)))
+    if(view==='暂不处理')return dismissed
+    return missing && (view==='全部符合'||(!dismissed && !(fact==='no_ai_ok'&&e.confirmed_none)))
   })
   return <><div className="reminder-filters">
     <PaperPills label="清单" options={views} value={view} change={setView}/>
-    <PaperPills label="按事实筛选" options={facts} value={fact} change={setFact}/>
+    <PaperPills label="筛选项" options={facts} value={fact} change={setFact}/>
   </div><PanelSwap identity={view+fact}>
     <div className="reminders"><AnimatePresence initial={false} mode="popLayout">{rows.map(e=>{
       const dismissed=queue.dismissed.some(d=>d.entry_id===e.entry_id && d.dismiss_kind===fact)
@@ -84,13 +89,13 @@ function Reminders({queue,edit,save}:{queue:Queue;edit:(id:string)=>void;save:Sa
       return <motion.article layout={reduced?false:'position'} key={e.entry_id} className="work-row reminder-row"
         initial={reduced?false:{opacity:0}} animate={{opacity:1}} exit={{opacity:0,transition:reduced?{duration:0}:exitPaper}}
         transition={reduced?{duration:0}:enterPaper}><div><button className="reminder-title" onClick={()=>edit(e.entry_id)}>{e.title_raw}</button>
-          <small>{e.entry_date} · {e.entry_id}{dismissed?' · 已确认':''}{fact==='no_ai_ok'&&e.confirmed_none?' · 已确认无回应':''}</small></div>
+          <small>{e.entry_date} · {e.entry_id}{dismissed?(fact==='no_quote_ok'?' · 暂不摘句':' · 暂不关联'):''}{fact==='no_ai_ok'&&e.confirmed_none?' · 已确认无回应':''}</small></div>
         <button className="reminder-action" onClick={()=>save({kind:'reminder',entry_id:e.entry_id,dismiss_kind:fact,dismissed:!dismissed},
-          dismissed?'已恢复提醒':'已确认 · '+action)}><i aria-hidden="true">{dismissed?'↶':'✓'}</i>{action}</button></motion.article>
+          dismissed?'已恢复提醒':'已设为'+action)}><i aria-hidden="true">{dismissed?'↶':'✓'}</i>{action}</button></motion.article>
     })}</AnimatePresence></div>
-    {!rows.length && <p>此清单暂无篇目。</p>}</PanelSwap></>
+    {!rows.length && <p>{!queue.entries.length?'先去「收日记」收下第一篇手稿。':view==='暂不处理'?`点过「${fact==='no_quote_ok'?'暂不摘句':'暂不关联'}」的篇目会收在这里，随时可以恢复提醒。`:view==='全部符合'?(fact==='no_quote_ok'?'每篇手稿都有了摘句。':'每篇手稿都已关联回应。'):(fact==='no_quote_ok'?'眼下没有等待摘句的手稿。':'眼下没有待关联回应的手稿。')}</p>}</PanelSwap></>
 }
-function EntryTools({entry,api,items,save,candidates}:{entry:Entry;api:DataAdapter;items:DiscoveryItem[];save:Save;candidates:Queue['candidates']}){
+function EntryTools({entry,api,items,save,candidates,...navigation}:EntryNavigation & {entry:Entry;api:DataAdapter;items:DiscoveryItem[];save:Save;candidates:Queue['candidates']}){
   const rows=trimTrailingBlankParagraphs(entry.paragraphs)
   const [para,setPara]=useState(rows[0]?.para_id||'')
   const [photo,setPhoto]=useState(''),[placement,setPlacement]=useState('entry_level')
@@ -100,7 +105,7 @@ function EntryTools({entry,api,items,save,candidates}:{entry:Entry;api:DataAdapt
   const quotes=items.filter((q):q is CollectedQuote=>q.kind==='quote'&&q.entryId===entry.entry_id)
   const [removing,setRemoving]=useState<CollectedQuote>(),reduced=useReducedMotionPreference()
   const photos=[...new Map(items.filter(i=>i.kind==='photo').map(i=>[i.photoId,i])).values()]
-  return <><h2>划选摘句</h2><QuoteWindow entry={entry} items={items} para={para} activate={setPara} remove={setRemoving}
+  return <><h2>划选摘句</h2>{!quotes.length && <p className="quote-invitation">在文中划下一句，它便会落在封面等你。</p>}<QuoteWindow {...navigation} entry={entry} items={items} para={para} activate={setPara} remove={setRemoving}
       confirm={(slice,n)=>save({kind:'quote',entry_id:entry.entry_id,para_id:slice.id,char_start:slice.start,char_end:slice.end,status:'user_confirmed'},
         '已确认摘句 · 第 '+n+' 段，第 '+(slice.start+1)+'–'+slice.end+' 字「'+Array.from(slice.text).slice(0,20).join('')+'」 · '+entry.title_raw)}/>
     {!!quotes.length && <section className="collected-list"><h2>本篇已收摘句（{quotes.length}）</h2><AnimatePresence initial={false} mode="popLayout">
@@ -120,12 +125,4 @@ function EntryTools({entry,api,items,save,candidates}:{entry:Entry;api:DataAdapt
     <PaperSelect label="呈现位置" value={placement} change={setPlacement} options={[[ 'entry_level','篇目关联'],['hero_before_text','正文首图'],['after_paragraph','所选原段之后']]}/>
     {placement==='after_paragraph' && <p>关联至第 {paraNo} 段后 · {Array.from(p?.text_raw??'').slice(0,24).join('')||'空段'}</p>}
     <button disabled={!photo} onClick={()=>save({kind:'photo_link',entry_id:entry.entry_id,photo_id:photo,placement,anchor_para_id:placement==='after_paragraph'?para:null,confirmed_by_user:true},'已确认 '+photo+' · '+where+' · '+entry.title_raw)}>确认照片及位置</button></>
-}
-export function Simulation({api}:{api:DataAdapter}){
-  const sim=useResource(()=>Promise.all([api.simulate('equal_entry'),api.simulate('mild'),api.entries()]),[])
-  if(!sim.value)return sim.error || <DelayedStatus>正在抽取…</DelayedStatus>
-  const [equal,mild,entries]=sim.value
-  return <><h2>每种模式抽取 1000 次</h2><table><thead><tr><th>篇目</th><th>等篇</th><th>温和降权</th></tr></thead><tbody>{Object.keys(equal.entries).map(id=>
-    <tr key={id}><td>{entries.find(e=>e.entry_id===id)?.title_raw??id}</td><td>{equal.entries[id]}</td><td>{mild.entries[id]}</td></tr>)}</tbody></table>
-    <details><summary>查看逐句次数</summary>{Object.keys(equal.quotes).map(q=><p key={q}>{q}　{equal.quotes[q]} ／ {mild.quotes[q]}</p>)}</details></>
 }
