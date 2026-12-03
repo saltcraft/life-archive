@@ -310,7 +310,7 @@ class DesktopTests(unittest.TestCase):
         [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
         ConvertTo-Json -InputObject @($s.TargetPath,$s.Arguments,$s.WorkingDirectory,$s.IconLocation)
         """
-        for scope, name in (("fixture", "Life Archive 演示"), ("personal", "Life Archive")):
+        for scope, name in (("fixture", "Life Archive Demo"), ("personal", "Life Archive")):
             args = [str(desktop.windowed_python()), "-E", "-B", "-X", "utf8", "-m", "studio.backend.desktop_app",
                     "--scope", scope, "--profile-dir", str(self.profile), "--no-dialog", "--create-shortcut", str(folder)]
             subprocess.run(args, cwd=db.PROJECT, check=True, timeout=15)

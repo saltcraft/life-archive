@@ -399,7 +399,7 @@ def shortcut(directory, scope, icon_dir, *, install=False):
             raise ValueError("shortcut directory")
         directory = db.local(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    link = directory / ("Life Archive 演示.lnk" if scope == "fixture" else "Life Archive.lnk")
+    link = directory / ("Life Archive Demo.lnk" if scope == "fixture" else "Life Archive.lnk")
     if not install:
         db.local(link)
     icon = write_icon(icon_dir / "LifeArchive.ico")
