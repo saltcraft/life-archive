@@ -45,7 +45,7 @@ export async function exercise(browser,file,restricted){
     const btn=n=>page.getByRole('button',{name:n,exact:true}), home=()=>page.locator('.signature').click()
     const pick=async id=>{await btn('整理').click();await btn('按篇整理').click();await btn('选择篇目').click()
       const e=seed.entries.find(e=>e.entry_id===id)
-      await page.getByRole('option',{name:e?e.entry_date+' · '+e.title_raw:'2026-11-25 · 虚构测试资料',exact:true}).click()}
+      await page.getByRole('option',{name:e?e.entry_date.replaceAll('-',' · ')+' · '+e.title_raw:'2026 · 11 · 25 · 虚构测试资料',exact:true}).click()}
     const settings=()=>btn('阅读设置').click(),close=()=>btn('关闭设置').click()
     await page.locator('.fixture-label').waitFor()
     assert.equal(await page.locator('.workspace-switch,script[src],link[rel=stylesheet]').count(),0)
@@ -186,7 +186,7 @@ export async function exercise(browser,file,restricted){
     const entryAfter=await nextEntry.getAttribute('title')
     assert.ok(entryAfter)
     await nextEntry.click()
-    const neighbor=seed.entries.find(e=>e.entry_date+' · '+e.title_raw===entryAfter)
+    const neighbor=seed.entries.find(e=>e.entry_date.replaceAll('-',' · ')+' · '+e.title_raw===entryAfter)
     assert.ok(neighbor)
     await btn('移出档案 · '+neighbor.entry_id).waitFor()
     await btn('‹ 上一篇').click()
@@ -223,7 +223,7 @@ export async function exercise(browser,file,restricted){
     }
     if(restricted){
       await btn('整理').click();await btn('收日记').click()
-      await page.getByLabel('原题',{exact:true}).fill('虚构存储测试')
+      await page.getByLabel('原题（可选）',{exact:true}).fill('虚构存储测试')
       await page.getByLabel('篇目日期',{exact:true}).fill('2026-11-29')
       await page.getByLabel('原文',{exact:true}).fill('虚构测试资料')
       await btn('收下日记').click();await page.locator('.quote-invitation').waitFor();await warned()
@@ -240,7 +240,7 @@ export async function exercise(browser,file,restricted){
       await page.getByRole('radio',{name:'暂不处理',exact:true}).check()
       await btn('恢复提醒').first().click()
       await btn('收日记').click()
-      await page.getByLabel('原题',{exact:true}).fill('虚构测试资料')
+      await page.getByLabel('原题（可选）',{exact:true}).fill('虚构测试资料')
       await page.getByLabel('篇目日期',{exact:true}).fill('2026-11-25')
       await page.getByLabel('原文',{exact:true}).fill('虚构暂存箱清除验证段落\n\n先读这行————————再读这行')
       await btn('收下日记').click()
@@ -300,12 +300,37 @@ export async function exercise(browser,file,restricted){
     console.log(restricted||'normal','file:// PASS; console/page errors=0; external/sibling requests=0')
   }finally{await ctx.close()}
 }
+async function checkLegacy(browser,file){
+  const ctx=await browser.newContext({offline:true,serviceWorkers:'block'})
+  try{
+    const page=await ctx.newPage()
+    await page.goto(pathToFileURL(file).href)
+    const version=await page.locator('#portable-seed').getAttribute('data-version')
+    assert.equal(version,'b7ad62f539912dd6') // Public v1.2.0 seed
+    await page.evaluate(()=>{
+      const seed=JSON.parse(document.getElementById('portable-seed').textContent)
+      for(const entry of seed.entries)delete entry.date_precision
+      seed.entries[0].title_raw='虚构测试资料 · 旧版存档'
+      const key='la.portable.1.b7ad62f539912dd6.'+location.pathname
+      localStorage.setItem(key,JSON.stringify({...seed,bin:[],sequences:{},receipts:{}}))
+      localStorage.setItem(key+'.prefs',JSON.stringify({font:2,resume:false}))
+    })
+    await page.reload()
+    await page.getByRole('button',{name:'查阅',exact:true}).click()
+    await page.getByRole('button',{name:'虚构测试资料 · 旧版存档',exact:true}).click()
+    await page.locator('#reader h1').filter({hasText:'旧版存档'}).waitFor()
+    await page.getByRole('button',{name:'阅读设置',exact:true}).click()
+    assert.equal(await page.locator('.font-options button').nth(2).getAttribute('aria-pressed'),'true')
+    console.log('v1.2.0 storage key, pre-v4 entry and reading preferences PASS')
+  }finally{await ctx.close()}
+}
 async function run(){
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'la-portable-'))
   const copy=path.join(temp,'demo.html')
   const browser=await chromium.launch({executablePath:process.env.LA_TEST_BROWSER || undefined,
     headless:true,args:['--disable-background-networking','--disable-crash-reporter']})
   try{
+    await checkLegacy(browser,artifact)
     await exercise(browser,artifact,null)
     await fs.copyFile(artifact,copy)
     assert.deepEqual(await fs.readdir(temp),['demo.html'])

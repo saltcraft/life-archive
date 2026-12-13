@@ -272,10 +272,11 @@ class TrashTests(unittest.TestCase):
         with patch.object(db,"DATA",data),patch.object(db,"LIVE",live):
             fixture_seed.seed(live);fixture_seed.seed(other)
             key=self.upload("live-copy",raw,live);self.upload("other-copy",raw,other)
-            self.assertFalse((live/"photos_orig"/filename).exists())
+            self.assertEqual((live/"photos_orig"/filename).read_bytes(),raw)
             with closing(db.connect(live)) as c:
                 when=trash.change(c,live,"move",dict(kind="photo",id=key))["deleted_at"]
                 trash.change(c,live,"purge",dict(kind="photo",id=key,deleted_at=when,confirm="purge"))
+            self.assertFalse((live/"photos_orig"/filename).exists())
             self.assertFalse((data/"photos_orig"/filename).exists())
             self.assertEqual((other/"photos_orig"/filename).read_bytes(),raw)
 

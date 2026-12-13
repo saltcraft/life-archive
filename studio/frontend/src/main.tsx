@@ -140,6 +140,22 @@ function Studio() {
   const [storage,setStorage]=useState<StorageStatus>(()=>api.storageStatus?.()??{degraded:false})
   useEffect(()=>api.onStorageStatusChange?.(setStorage),[])
   const [notice,setNotice]=useState<{message:string;key:number;tone:'ok'|'warn'}>(), noticeSeq=useRef(0)
+  const exporting=useRef(false)
+  const [exportBusy,setExportBusy]=useState(false),[exportStatus,setExportStatus]=useState('')
+  async function exportArchive(kind:'readable'|'backup'){
+    if(exporting.current)return
+    exporting.current=true;setExportBusy(true);setExportStatus('')
+    try{
+      const r=await api.exportArchive(kind)
+      const {entries,photos,quotes}=r.counts
+      const message=r.filename+' · '+entries+' 篇日记、'+photos+' 张照片、'+quotes+' 条摘句 · SHA-256 '+r.sha256.slice(0,12)
+      if(settings.current?.open)setExportStatus(message)
+      notify(message)
+    }catch{
+      if(settings.current?.open)setExportStatus('导出失败，请检查照片文件、可用空间及档案服务后重试。')
+    }
+    finally{exporting.current=false;setExportBusy(false)}
+  }
   const notify=(message:string)=>{
     const warn=api.storageStatus?.().writeFailed
     setNotice({message:(warn?'仅本次打开有效（未写入本地存储） · ':'')+message,key:++noticeSeq.current,tone:warn?'warn':'ok'})
@@ -361,7 +377,7 @@ function Studio() {
     {session?.scope==='fixture' && <div className={'fixture-label'+(import.meta.env.VITE_PORTABLE_DEMO==='1'?' is-portable':'')}>{import.meta.env.VITE_PORTABLE_DEMO==='1'?'虚构演示 · 仅存本地浏览器':'虚构测试资料'}</div>}
     {message && items.length>0 && !settings.current?.open && <p className="notice" role="status">{message}</p>}
     <PaperDialog dialogRef={settings} open={settingsOpen} className="settings-panel" title="阅读设置"
-      onDismiss={()=>setSettingsOpen(false)} onClosed={()=>{askReset(false);setSettingsReady(false)}}>
+      onDismiss={()=>setSettingsOpen(false)} onClosed={()=>{askReset(false);setSettingsReady(false);setExportStatus('')}}>
       {settingsReady && <div key="settings-content">
       <div className="dialog-heading"><h2 id="settings-title">阅读设置</h2><button aria-label="关闭设置" onClick={()=>setSettingsOpen(false)}>×</button></div>
       {storage.degraded && <p className="settings-storage-note">当前修改仅本次打开有效、刷新后会丢失。</p>}
@@ -374,6 +390,13 @@ function Studio() {
           <button onClick={()=>askReset(true)}>重置虚构演练集</button>}</PanelSwap>
       </div>}
       {session?.writable && <Disclosure className="archive-bin" label="暂存箱（已移出）"><BinList api={api} changed={archiveChanged} notify={notify}/></Disclosure>}
+      {session?.writable && <Disclosure className="archive-export" label="备份与导出">
+        <p>十年可读包用于长期跨软件阅读和提取原件。回导仅恢复日记原文、正文内符合要求的图片和历史 AI 回应，不含摘句锚点、独立相册与历史原件保护。要无损恢复全部档案结构，请使用完整备份（SQLite 灾备）。</p>
+        <button disabled={exportBusy} onClick={()=>exportArchive('readable')}>导出十年可读包（Markdown + 原图）</button>
+        {api.exportKinds.includes('backup')?<button disabled={exportBusy} onClick={()=>exportArchive('backup')}>导出完整备份（SQLite 可恢复包）</button>
+          :<p>完整 SQLite 灾备仅用于本机档案服务</p>}
+        <p role="status">{exportBusy?'正在生成压缩包…':exportStatus}</p>
+      </Disclosure>}
       {message && <p role="status">{message}{!prefsReady && <button onClick={()=>setAttempt(n=>n+1)}>重试读取设置</button>}</p>}
     </div>}</PaperDialog>
     {storage.writeFailed && <p className="storage-warning" role="alert" data-storage-degraded={storage.reason}>{storage.reason==='quota'?'当前浏览器本地存储空间已满':'当前浏览器限制本地写入'}，修改仅本次打开有效、刷新后会丢失，请勿在此存放真实日记。</p>}

@@ -1,0 +1,70 @@
+{
+  "label": "虚构测试资料",
+  "titles": {
+    "ai_responses/读完 AI 回应之后.md": [
+      "---\nentry_id: D\n---\n# 读完 AI 回应之后\n\n虚构测试资料一",
+      "读完 AI 回应之后"
+    ],
+    "empty.md": [
+      "---\nentry_id: E\ntitle_raw: \"\"\n---\n# 无题\n\n虚构测试资料二",
+      ""
+    ],
+    "literal.md": [
+      "---\nentry_id: L\ntitle_raw: \"无题\"\n---\n# 无题\n\n虚构测试资料三",
+      "无题"
+    ],
+    "plain.md": [
+      "# 无题\n\n虚构测试资料四",
+      "无题"
+    ]
+  },
+  "conflict": "---\nentry_id: D\nresponse_id: R\n---\n虚构测试资料五",
+  "seed": {
+    "a.md": "---\nentry_date: 2031-02-03\n---\n# 虚构同题\n\n虚构 旧文",
+    "b.md": "# 另一篇\n\n虚构\u0085旧文",
+    "c.md": "# 第三篇\n\n虚构唯一正文",
+    "one.md": "---\nresponse_id: U\n---\n# 评\n\n虚构已有评语",
+    "two.md": "---\nresponse_id: V\n---\n# 评二\n\n虚构已有评语"
+  },
+  "review": {
+    "fuzzy.md": "---\nentry_id: B\nentry_date: 2031-02-03\n---\n# 虚构同题\n\n虚构新文",
+    "many.md": "---\nentry_id: M\n---\n# 另题\n\n虚构 旧文",
+    "unique.md": "---\nentry_id: S\n---\n# 唯一\n\n虚构唯一正文",
+    "r.md": "---\nresponse_id: R\nlinks: [{\"entry_id\":\"B\"}]\n---\n# 模糊评语\n\n虚构回应甲",
+    "s.md": "---\nresponse_id: T\nlinks: [{\"entry_id\":\"M\"}]\n---\n# 多候选评语\n\n虚构回应乙",
+    "u.md": "---\nresponse_id: Q\nlinks: [{\"entry_id\":\"S\"}]\n---\n# 单候选评语\n\n虚构回应丙",
+    "same.md": "---\nresponse_id: W\n---\n# 同评语\n\n虚构已有评语",
+    "other.md": "---\nresponse_id: X\noriginal_blocks: [{\"type\":\"paragraph\",\"text\":\"虚构已有评语\",\"source\":\"虚构批注\"}]\n---\n# 不同来源\n\n虚构已有评语"
+  },
+  "reasons": [
+    "title_date",
+    "body",
+    "body"
+  ],
+  "autolink": [
+    false,
+    false,
+    true
+  ],
+  "replyDuplicate": [
+    false,
+    false,
+    false,
+    true,
+    false
+  ],
+  "photos": {
+    "external.md": "---\nentry_date: 2031-01-01\n---\n# 虚构外部\n\n纸张甲\n![](p.png)",
+    "legacy.md": "---\nentry_id: K\nentry_date: 2031-01-01\n---\n# 虚构旧包\n\n纸张乙\n![](p.png)"
+  },
+  "dates": [
+    [
+      "2024-02-29",
+      "exact"
+    ],
+    [
+      null,
+      "unknown"
+    ]
+  ]
+}

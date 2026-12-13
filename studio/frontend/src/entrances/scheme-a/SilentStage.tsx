@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion, useIsPresent, type Variants } from 'framer-motion'
 import type { DiscoveryItem, EntranceProps } from '../types'
-import { displayDate, displayPhotoDate } from '../../core/displayDate'
+import { displayEntryDate, displayPhotoDate } from '../../core/displayDate'
 import {clueKey} from '../../core/encounter'
 import { MagneticAnchor } from './MagneticAnchor'
 import {useQuoteTurn,quoteClass} from './quoteTurn'
@@ -27,6 +27,7 @@ function QuoteSpread({item,direction,loadEntry,open,reduced,visible}:{
 }) {
   const [hot,setHot]=useState(false),present=useIsPresent()
   const {copy,shown,pulse}=useQuoteTurn(item,direction,visible && present && !reduced)
+  const date=displayEntryDate(shown.entryDate,shown.datePrecision)
   const read=()=>open(shown.entryId,{fromQuoteId:shown.quoteId})
   return <motion.div className="stage-spread quote-spread" data-clue-id={shown.quoteId}
     custom={direction} variants={reduced?stillClue:turnClue} initial="enter" animate="still" exit="leave">
@@ -35,7 +36,7 @@ function QuoteSpread({item,direction,loadEntry,open,reduced,visible}:{
         <div className="quote-block"><span aria-hidden="true" className="quotation">“</span>
           <div className="quote-lines"><span className="quote-measure" aria-hidden="true"/>
             <button id="stage-clue" onClick={read} className={quoteClass(shown.quoteText)}>{shown.quoteText}</button></div></div>
-        <p className="clue-date"><i/><span className="date-ink">{displayDate(shown.entryDate)}</span></p>
+        {date && <p className="clue-date"><i/><span className="date-ink">{date}</span></p>}
       </div>
       <div className="stage-action"><DirectionalButton lit={hot} onOpen={read} label="阅读全文"/></div>
     </div>

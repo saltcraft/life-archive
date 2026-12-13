@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process'
-import {createHash, randomUUID} from 'node:crypto'
+import {randomUUID} from 'node:crypto'
 import {lstat, mkdir, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -43,10 +43,10 @@ const python = environmentPython || await lstat(venv).then(() => venv, err => {
   if (err.code !== 'ENOENT') throw err
   return process.platform === 'win32' ? 'python' : 'python3'
 })
-const seed = execFileSync(python, ['-E','-B','-X','utf8','-m','studio.backend.export_portable_seed'],
-  {cwd:root, encoding:'utf8', maxBuffer:32*1024*1024})
+const {seed,version} = JSON.parse(execFileSync(python, ['-E','-B','-X','utf8','-m','studio.backend.export_portable_seed','--build-input'],
+  {cwd:root, encoding:'utf8', maxBuffer:32*1024*1024}))
 JSON.parse(seed)
-const version = createHash('sha256').update(seed).digest('hex').slice(0,16)
+if(!/^[a-f0-9]{16}$/.test(version)) throw Error('Invalid seed version')
 const result = await build({root:frontend, define:{
   'import.meta.env.VITE_PORTABLE_DEMO':JSON.stringify('1'), 'process.env.NODE_ENV':JSON.stringify('production')
 }, build:{write:false, sourcemap:false, copyPublicDir:false, lib:{entry:path.join(frontend,'src/main.tsx'),name:'LifeArchive',formats:['iife']}}})
@@ -54,7 +54,7 @@ const files = [result].flat().flatMap(r=>r.output)
 const js = files.filter(f=>f.type==='chunk'), css = files.filter(f=>f.fileName.endsWith('.css'))
 if(js.length!==1 || css.length!==1 || files.length!==2) throw Error('Expected one script and one stylesheet')
 const template = await readFile(path.join(frontend,'index.html'),'utf8')
-const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
+const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src data: blob:; base-uri 'none'; form-action 'none'"
 const html = template.replace('<head>',()=>'<head><meta http-equiv="Content-Security-Policy" content="'+csp+'">')
   .replace('</head>',()=>'<style>'+String(css[0].source).replace(/<\/style/gi,'<\\/style')+'</style></head>')
   .replace('<script type="module" src="./src/main.tsx"></script>',()=>

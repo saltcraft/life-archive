@@ -1,5 +1,6 @@
+import type {DatePrecision} from '../core/displayDate'
 export type DiscoveryItem =
-  | { kind: 'quote'; quoteId: string; entryId: string; quoteText: string; entryDate: string
+  | { kind: 'quote'; quoteId: string; entryId: string; quoteText: string; entryDate: string; datePrecision?:DatePrecision
       paraId: string; charEnd: number; entryCount: number; linked: boolean; weightOverride?: number }
   | { kind: 'photo'; photoId: string; setId?: string | null; imageUrl: string; width: number; height: number; hasInnerMargin?: boolean; dateHint?: string | null }
 

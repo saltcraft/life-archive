@@ -8,6 +8,7 @@ import {useResource} from './workspace'
 
 const destinations=[['single','独立散照'],['new','新建照片集'],['existing','已有照片集']] as const
 const precisions=[['unknown','未注明'],['year','年'],['month','年月'],['exact','年月日']] as const
+const heic = /\.(heic|heif)$/i
 const limits='每次可选 1–12 张 JPG、PNG 或 WebP，每张至多 12 MiB，合计至多 24 MiB。'
 export type ImportProps={initialOpen?:boolean;api:DataAdapter;changed:OnArchiveChange;notify:(message:string)=>void}
 
@@ -20,6 +21,7 @@ function Thumbnail({file}:{file:File}){
     img.src=url
     return ()=>{img.removeAttribute('src');URL.revokeObjectURL(url)}
   },[file])
+  if(heic.test(file.name))return <span className="heic-preview" title={file.name}>HEIC</span>
   return <img ref={ref} alt={file.name} decoding="async"/>
 }
 
@@ -37,9 +39,9 @@ function ImportForm({api,changed,complete,busy,setBusy}:Pick<ImportProps,'api'|'
     if(!list?.length||pending.current)return
     const next=Array.from(list)
     modified()
-    if(next.length>12||next.some(f=>!f.size||f.size>12*1024*1024||!/[.](jpe?g|png|webp)$/i.test(f.name))
+    if(next.length>12||next.some(f=>!f.size||f.size>12*1024*1024||(!/[.](jpe?g|png|webp)$/i.test(f.name) && !(api.supportsHeic && heic.test(f.name))))
         ||next.reduce((n,f)=>n+f.size,0)>24*1024*1024){
-      setFiles([]);setError(limits);return
+      setFiles([]);setError(api.supportsHeic?limits.replace("PNG 或 WebP","PNG、WebP 或 HEIC/HEIF"):limits);return
     }
     setFiles(next);setMode(next.length===1?'single':'new')
   }
@@ -62,14 +64,14 @@ function ImportForm({api,changed,complete,busy,setBusy}:Pick<ImportProps,'api'|'
   }
   return <form onChangeCapture={modified} onSubmit={e=>{e.preventDefault();void submit(e.currentTarget)}}>
     <fieldset className="import-fields" disabled={busy}>
-      <input ref={input} hidden tabIndex={-1} aria-label="本机图片文件" type="file" multiple accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+      <input ref={input} hidden tabIndex={-1} aria-label="本机图片文件" type="file" multiple accept={".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"+(api.supportsHeic?",.heic,.heif,image/heic,image/heif":"")}
         onChange={e=>{choose(e.currentTarget.files);e.currentTarget.value=''}}/>
       <button className="drop-zone" type="button" aria-label="选择本机图片" data-over={over || undefined} onClick={()=>input.current?.click()}
         onDragOver={e=>{e.preventDefault();e.dataTransfer.dropEffect='copy';if(!over)setOver(true)}}
         onDragLeave={e=>{if(!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget))setOver(false)}}
         onDrop={e=>{e.preventDefault();setOver(false);choose(e.dataTransfer.files)}}>
         <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="9.5" r="1.5"/><path d="m4 17 5-5 4 3 3-4 4.5 5"/></svg>
-        <span>{files.length?'重新选图，或拖入替换':'点选或拖入照片'}</span><small>JPG · PNG · WebP</small>
+        <span>{files.length?'重新选图，或拖入替换':'点选或拖入照片'}</span><small>JPG · PNG · WebP{api.supportsHeic && ' · HEIC'}</small>
       </button>
       {files.length>0 && <div className="file-previews">{files.map((f,i)=><Thumbnail key={i} file={f}/>)}</div>}
       <small className="file-count" role="status">{files.length?'已选 '+files.length+' 张照片':'每张至多 12 MiB，可同时选择 12 张，合计至多 24 MiB。'}</small>

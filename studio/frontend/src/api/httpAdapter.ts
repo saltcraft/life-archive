@@ -1,24 +1,56 @@
-import {validReadingPrefs} from './adapter'
+import type {DatePrecision} from '../core/displayDate'
+import {downloadFile,type ExportKind,type ExportReceipt,validReadingPrefs} from './adapter'
 import type { DataAdapter, ArchiveItem, ArchiveOperation, BinItem, Album, AlbumSummary, Hit, Queue, Photo, Simulation, ReadingPrefs, PhotoMetadata } from './adapter'
 import type { DiscoveryItem } from '../entrances/types'
 import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
 type WireClue =
-  | { kind: 'quote'; entry_id: string; quote_id: string; quote_text: string; entry_date: string
+  | { kind: 'quote'; entry_id: string; quote_id: string; quote_text: string; entry_date: string; date_precision?:DatePrecision
       para_id: string; char_end: number; entry_count: number; linked: boolean | number; weight_override?: number }
   | { kind: 'photo'; photo_id: string; set_id: string | null; width: number; height: number; has_inner_margin: number; taken_date_raw: string | null }
 
 export class HttpAdapter implements DataAdapter {
+  private imageGeneration = 0
+  supportsHeic = false
+  exportKinds:ExportKind[]=[]
+  async exportArchive(kind:ExportKind){
+    if(!this.exportKinds.includes(kind))throw Error('当前档案不支持此导出')
+    const receipt=await this.post<ExportReceipt & {ticket:string}>('exports/'+kind,{})
+    const downloadUrl=new URL('exports/download/'+encodeURIComponent(receipt.ticket),this.base)
+    if(window.pywebview || receipt.size>128*1024*1024){
+      downloadFile(downloadUrl.href,receipt.filename)
+      return receipt
+    }
+
+    downloadUrl.searchParams.set('delivery','blob')
+    const response=await fetch(downloadUrl,{credentials:'same-origin'})
+    if(!response.ok)throw Error('压缩包下载失败')
+    const blob=await response.blob()
+    if(blob.size!==receipt.size)throw Error('压缩包下载不完整')
+    const url=URL.createObjectURL(blob)
+    try{
+      downloadFile(url,receipt.filename)
+    }finally{
+      setTimeout(()=>URL.revokeObjectURL(url),60000)
+    }
+    return receipt
+  }
   private base = new URL('./', location.href)
   private token = ''
   private fixture = false
   private async json<T>(path: string, init?: RequestInit): Promise<T> {
     const result = await fetch(new URL(path, this.base), { cache: 'no-store', ...init })
+    if(!result.ok && path.startsWith('imports/batch-')){
+      const detail=await result.json().catch(()=>({}))
+      throw Error(detail.error || (result.status===413?'上传体积超过限额':'批量导入请求失败'))
+    }
     if (!result.ok) throw new Error('读取失败')
     return result.json() as Promise<T>
   }
   async session() {
     const session = await this.json<Session>('session')
+    this.exportKinds=session.writable?['readable','backup']:[]
+    this.supportsHeic = !!session.heif_supported
     this.fixture = session.scope === 'fixture'
     this.token = session.session_token
     return session
@@ -44,6 +76,15 @@ export class HttpAdapter implements DataAdapter {
     if(!validReadingPrefs(prefs))throw Error('阅读设置无效')
     return this.json<ReadingPrefs>('prefs',{method:'POST',headers:{'Content-Type':'application/json','X-LA-Session-Token':this.token},body:JSON.stringify(prefs)})
   }
+  previewBatch(files:File[]){
+    const body=new FormData()
+    body.append('manifest',JSON.stringify(files.map(f=>f.webkitRelativePath||f.name)))
+    for(const file of files)body.append('files',file)
+    return this.json<import('../core/batchImport').Preview>('imports/batch-preview',{method:'POST',headers:{'X-LA-Session-Token':this.token},body})
+  }
+  commitBatch(payload:import('../core/batchImport').Confirmation){
+    return this.post<import('../core/batchImport').Result>('imports/batch-commit',payload)
+  }
   importPhotos(files:File[], metadata:PhotoMetadata) {
     const body=new FormData()
     body.append('metadata',JSON.stringify(metadata))
@@ -54,16 +95,22 @@ export class HttpAdapter implements DataAdapter {
     const result=await this.json<{session_token:string}>('fixture/reset',{method:'POST',
       headers:{'Content-Type':'application/json','X-LA-Session-Token':this.token},body:JSON.stringify({confirm:'reset-fixture'})})
     this.token=result.session_token
+    this.imageGeneration++
   }
   entryCount() { return this.json<number>('entry-count') }
   entries() { return this.json<EntrySummary[]>('catalog') }
   entry(id: string) { return this.json<Entry>('entries/' + encodeURIComponent(id)) }
   reply(id: string) { return this.json<Reply>('responses/' + encodeURIComponent(id)) }
-  image(id: string) { return new URL('images/' + encodeURIComponent(id), this.base).href }
+  image(id: string) {
+    const url = new URL('images/' + encodeURIComponent(id), this.base)
+    // A fixture reset can reuse the same photo ID for different bytes in this tab.
+    if(this.imageGeneration)url.searchParams.set('generation',String(this.imageGeneration))
+    return url.href
+  }
   async discovery(): Promise<DiscoveryItem[]> {
     const rows = await this.json<WireClue[]>('discovery')
     return rows.map(r=>r.kind==='quote'?{kind:'quote',quoteId:r.quote_id,entryId:r.entry_id,quoteText:r.quote_text,
-      entryDate:r.entry_date,paraId:r.para_id,charEnd:r.char_end,entryCount:r.entry_count,linked:!!r.linked,weightOverride:r.weight_override}:
+      datePrecision:r.date_precision,entryDate:r.entry_date,paraId:r.para_id,charEnd:r.char_end,entryCount:r.entry_count,linked:!!r.linked,weightOverride:r.weight_override}:
       {kind:'photo',photoId:r.photo_id,setId:r.set_id,width:r.width,height:r.height,
         hasInnerMargin:!!r.has_inner_margin,imageUrl:this.image(r.photo_id),dateHint:r.taken_date_raw})
   }
@@ -79,4 +126,5 @@ export class HttpAdapter implements DataAdapter {
       headers:{'Content-Type':'application/json','X-LA-Session-Token':this.token},
       body:JSON.stringify({idempotency_key:key,payload:this.fixture?{...payload,label:'虚构测试资料'}:payload})})
   }
+
 }

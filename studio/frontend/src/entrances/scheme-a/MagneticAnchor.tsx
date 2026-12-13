@@ -1,3 +1,4 @@
+import {displayEntryTitle} from '../../core/displayDate'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'framer-motion'
 import type { DiscoveryItem, EntranceProps } from '../types'
@@ -16,6 +17,8 @@ function afterQuote(entry:Entry, item:Quote) {
 }
 
 function imprint(item:Quote) {
+  if(item.datePrecision==='unknown')return ''
+  if(/^\d{4}$/.test(item.entryDate))return item.entryDate
   const date = item.entryDate.match(/(\d{4})\D+(\d{1,2})(?!\d)/)
   if (!date || Number(date[2]) < 1 || Number(date[2]) > 12) return ''
   return date[1].slice(-2)+' · '+date[2].padStart(2,'0')
@@ -85,7 +88,7 @@ export function MagneticAnchor({item,loadEntry,reduced,visible,setActive,onOpen,
     const timer=window.setTimeout(async()=>{
       try {
         const entry=await loadEntry(item.entryId)
-        if(live){setPreview({id:item.quoteId,title:entry.title_raw,text:afterQuote(entry,item)});setOpenId(item.quoteId)}
+        if(live){setPreview({id:item.quoteId,title:displayEntryTitle(entry.title_raw),text:afterQuote(entry,item)});setOpenId(item.quoteId)}
       } catch { /* The cover continues to open the full entry. */ }
     },400)
     return ()=>{live=false;clearTimeout(timer)}

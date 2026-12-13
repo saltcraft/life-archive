@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main]
   pull_request:
@@ -10,18 +11,10 @@ permissions:
   contents: read
 
 jobs:
-  ubuntu:
+  hygiene:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: studio/frontend/package-lock.json
       - name: Check repository hygiene
         run: |
           python - <<'PY'
@@ -34,11 +27,12 @@ jobs:
               re.compile(r"C:[\\/]+" + r"Users[\\/]|/" + r"Users/", re.I),
               re.compile("|".join(("docx_" + "whitelist", "personal_" + "history", "real_" + "whitelist")), re.I),
           )
+          # Keep local tooling and configuration out of source and distributions.
           files = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
           findings = []
           for name in filter(None, files):
               file = Path(name)
-              if file.is_symlink() or forbidden_file.search(name):
+              if name.startswith(("data/", ".venv/", "private/", "portable_demo/", "studio/frontend/dist/")) or file.is_symlink() or forbidden_file.search(name):
                   findings.append(name)
                   continue
               try:
@@ -51,51 +45,124 @@ jobs:
               raise SystemExit("Repository hygiene failed:\n" + "\n".join(findings))
           print("Repository hygiene: 0 violations")
           PY
-      - name: Test backend
-        run: |
-          python -m pip install -r studio/backend/requirements.txt
-          python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
-      - name: Build frontend
-        run: |
-          npm --prefix studio/frontend ci
-          node studio/tests/test_encounter.mjs
-          npm --prefix studio/frontend run build
-      - name: Build and verify portable demo
-        run: |
-          VERSION=$(node -p "require('./studio/frontend/package.json').version")
-          OUT="portable_demo/life-archive-demo-v${VERSION}.html"
-          LA_PYTHON=python3 npm --prefix studio/frontend run build:portable-demo -- --out "$OUT"
-          python - "$OUT" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
 
-          artifact = Path(sys.argv[1])
-          data = artifact.read_bytes()
-          if not (100_000 < len(data) < 4_000_000) or re.search(rb"<script\b[^>]*\bsrc\s*=", data, re.I):
-              raise SystemExit("Invalid portable demo")
-          PY
-      - name: Run portable demo browser regression
-        run: |
-          mkdir -p /tmp/la-playwright
-          npm --prefix /tmp/la-playwright install --no-save playwright
-          /tmp/la-playwright/node_modules/.bin/playwright install --with-deps chromium
-          LA_PLAYWRIGHT=/tmp/la-playwright/node_modules/playwright node studio/tests/portable_checks.mjs
-      - name: Upload portable demo artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: life-archive-demo
-          path: portable_demo/life-archive-demo-v*.html
-          if-no-files-found: error
-
-  windows:
-    runs-on: windows-latest
+  backend-heic:
+    needs: hygiene
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test backend on Windows
+      - run: python -m pip install -r studio/backend/requirements.txt -r studio/backend/requirements-heic.txt
+      - name: Require the real codec
+        run: python -B -c "from studio.backend import photo_import as p; assert p.HEIF_AVAILABLE is True"
+      - run: python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
+      - name: Export fictional HEIC and JPEG pairs
+        if: runner.os == 'Linux'
         run: |
-          python -m pip install -r studio/backend/requirements.txt
-          python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
+          python -B - <<'PY'
+          from studio.backend import db
+          from studio.tests.test_v13_batch_import import photo_package
+          work=db.local(db.DATA/'codec-check')
+          work.mkdir(parents=True)
+          photo_package(work)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: fictional-heic
+          path: data/codec-check/photo-package.zip
+          retention-days: 1
+          if-no-files-found: error
+
+  backend-base:
+    needs: backend-heic
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ['3.12']
+        include:
+          - os: ubuntu-latest
+            python: '3.11'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r studio/backend/requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: fictional-heic
+          path: data/incoming
+      - name: Require a clean base and the cross-job sample
+        run: python -B -c "from pathlib import Path; import importlib.util; assert importlib.util.find_spec('pillow_heif') is None; from studio.backend import photo_import as p; assert p.HEIF_AVAILABLE is False and Path('data/incoming/photo-package.zip').is_file()"
+      - name: Exercise real HEIC pair degradation in the full base suite
+        env:
+          LA_HEIC_SAMPLE: data/incoming/photo-package.zip
+        run: python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
+
+  frontend:
+    needs: hygiene
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        codec: [base]
+        include:
+          - os: ubuntu-latest
+            codec: heic
+    runs-on: ${{ matrix.os }}
+    env:
+      LA_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: studio/frontend/package-lock.json
+      - run: python -m pip install -r studio/backend/requirements.txt
+      - if: matrix.codec == 'heic'
+        run: python -m pip install -r studio/backend/requirements-heic.txt
+      - name: Check session capability
+        run: python -B -c "from studio.backend import photo_import as p; assert p.HEIF_AVAILABLE == ('${{ matrix.codec }}' == 'heic')"
+      - run: npm --prefix studio/frontend ci
+      - run: npm --prefix studio/frontend run build
+      - run: npm --prefix studio/frontend run build:portable-demo
+      - name: Install isolated browser tools
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save playwright@1.62.1
+          echo "LA_PLAYWRIGHT=$RUNNER_TEMP/pw/node_modules/playwright" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Linux ]; then
+            node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install --with-deps chromium
+          else
+            node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install chromium
+          fi
+      - if: runner.os == 'Linux'
+        run: node studio/tests/test_encounter.mjs
+      - run: node studio/tests/portable_checks.mjs
+      - if: runner.os == 'Linux'
+        run: |
+          node studio/frontend/checks/v11-fixture.cjs
+          node studio/frontend/checks/stage-motion.cjs
+          node studio/frontend/checks/v13-entry.cjs
+      - run: node studio/frontend/checks/v13-export.cjs
+      - if: runner.os == 'Linux'
+        run: node studio/frontend/checks/v13-batch-import.cjs
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && matrix.codec == 'base'
+        with:
+          name: verified-frontend
+          path: |
+            portable_demo/life-archive-demo-v*.html
+            studio/frontend/dist/
+          if-no-files-found: error

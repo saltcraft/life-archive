@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { DataAdapter } from '../api/adapter'
 import type { Entry } from '../types/archive'
-import { displayDate } from '../core/displayDate'
+import { displayEntryDate, displayEntryTitle, storedEntryTitle } from '../core/displayDate'
 import { capture, restore, type ReadingMark } from '../core/navigation'
 
 import { ReadingMargins } from './ReadingMargins'
@@ -77,8 +77,8 @@ export function Reader({gentle,id, api, covered, departing, font, resume, rememb
         {entry ? <>
           {entry.photos.filter(p => p.placement==='hero_before_text').map(p =>
             <figure className="hero-frame entry-hero" key={p.photo_id}><img src={api.image(p.photo_id)} width={p.width} height={p.height} alt="本篇已确认关联的照片"/></figure>)}
-          <div className="entry-date">{displayDate(entry.entry_date)}</div>
-          <h1>{entry.title_raw}</h1>
+          <div className="entry-date">{displayEntryDate(entry.entry_date,entry.date_precision,'日期未详')}</div>
+          <h1 className={storedEntryTitle(entry.title_raw)?undefined:'untitled'}>{displayEntryTitle(entry.title_raw)}</h1>
           <div className="prose">{visible.map(p => <Fragment key={p.para_id}><p id={p.para_id} data-para>{paragraphText(p.text_raw)}</p>{entry.photos.filter(image=>image.placement==='after_paragraph'&&image.anchor_para_id===p.para_id).map(image=><figure key={image.photo_id} className="hero-frame"><img src={api.image(image.photo_id)} width={image.width} height={image.height} alt="本段已确认关联的照片"/></figure>)}</Fragment>)}{entry.photos.filter(photo=>photo.placement==='after_paragraph' && !visible.some(p=>p.para_id===photo.anchor_para_id)).map(photo=>
               <figure key={photo.photo_id} className="hero-frame"><img src={api.image(photo.photo_id)} width={photo.width} height={photo.height} alt="篇尾已确认关联的照片"/></figure>)}</div>
           {entry.photos.filter(image=>image.placement==='entry_level').map(image=><Disclosure className="source-detail" key={image.photo_id} label="本篇关联照片"><img src={api.image(image.photo_id)} width={image.width} height={image.height} alt="本篇关联照片"/></Disclosure>)}

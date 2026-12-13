@@ -3,14 +3,15 @@ PRAGMA journal_mode = WAL;
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS sources (
  source_id TEXT PRIMARY KEY NOT NULL, dataset_scope TEXT NOT NULL CHECK(dataset_scope IN ('fixture','personal')),
- kind TEXT NOT NULL CHECK(kind IN ('diary_docx','ai_docx','photo_orig','manual_entry','fixture_asset')),
+ kind TEXT NOT NULL CHECK(kind IN ('diary_docx','ai_docx','photo_orig','manual_entry','markdown_import','fixture_asset')),
  rel_path TEXT, sha256 TEXT NOT NULL CHECK(length(sha256)=64),
  readonly_flag INTEGER NOT NULL DEFAULT 1 CHECK(readonly_flag IN (0,1)), registered_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS entries (
  entry_id TEXT PRIMARY KEY NOT NULL, dataset_scope TEXT NOT NULL, title_raw TEXT NOT NULL,
  entry_date TEXT NOT NULL, written_time_raw TEXT, backfill_note TEXT,
- source_id TEXT REFERENCES sources, para_start INTEGER, para_end INTEGER, created_at TEXT NOT NULL, deleted_at TEXT
+ source_id TEXT REFERENCES sources, para_start INTEGER, para_end INTEGER, created_at TEXT NOT NULL, deleted_at TEXT,
+ date_precision TEXT NOT NULL DEFAULT 'exact' CHECK(date_precision IN ('exact','month','year','unknown'))
 );
 CREATE TABLE IF NOT EXISTS paragraphs (
  para_id TEXT PRIMARY KEY NOT NULL, entry_id TEXT NOT NULL REFERENCES entries ON DELETE CASCADE,
@@ -73,5 +74,5 @@ CREATE TABLE IF NOT EXISTS entity_sequences (kind TEXT PRIMARY KEY NOT NULL, las
 CREATE TABLE IF NOT EXISTS photo_purges (
  photo_id TEXT PRIMARY KEY NOT NULL REFERENCES photos(photo_id) ON DELETE CASCADE, deleted_at TEXT NOT NULL
 );
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 COMMIT;

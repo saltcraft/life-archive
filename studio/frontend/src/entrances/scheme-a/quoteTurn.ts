@@ -21,14 +21,15 @@ export function useQuoteTurn(item:Quote,direction:number,enabled:boolean){
   useLayoutEffect(()=>()=>cancel(),[])
   useLayoutEffect(()=>{
     const root=copy.current!
-    const one=(selector:string)=>root.querySelector<HTMLElement>(selector)!
+    const maybe=(selector:string)=>root.querySelector<HTMLElement>(selector)
+    const one=(selector:string)=>maybe(selector)!
     const ink=one('#stage-clue'), measure=one('.quote-measure')
-    const quote=one('.quotation'),date=one('.clue-date'),action=one('.stage-action')
-    const dateText=one('.date-ink')
+    const quote=one('.quotation'),date=maybe('.clue-date'),action=one('.stage-action')
+    const dateText=maybe('.date-ink')
     const top=(el:HTMLElement)=>el.getBoundingClientRect().top
-    const tops=()=>({quote:top(quote),date:top(date),action:top(action),ink:top(ink)})
+    const tops=()=>({quote:top(quote),date:date?top(date):null,action:top(action),ink:top(ink)})
     const first=enabled?tops():undefined
-    const opacity=enabled?getComputedStyle(ink).opacity:'1',dateOpacity=enabled?getComputedStyle(dateText).opacity:'1'
+    const opacity=enabled?getComputedStyle(ink).opacity:'1',dateOpacity=enabled && dateText?getComputedStyle(dateText).opacity:'1'
     const previous=geometry.current, interrupted=active.current.size>0
     cancel()
     measure.className=quoteClass(item.quoteText,'quote-measure')
@@ -39,7 +40,7 @@ export function useQuoteTurn(item:Quote,direction:number,enabled:boolean){
     }
 
     const last=tops()
-    const inverse=(part:keyof typeof first)=>first[part]-last[part]
+    const inverse=(part:'quote'|'action'|'ink')=>first[part]-last[part]
     const dy=-inverse('action'),moving=Math.abs(dy)>=2
     const fading=shown.quoteId!==item.quoteId
     const swapAt=fading?(interrupted?75:150):0
@@ -58,23 +59,27 @@ export function useQuoteTurn(item:Quote,direction:number,enabled:boolean){
       if(Math.abs(offset)>=2 || (interrupted && offset!==0))
         animate(node,[{transform:shift(offset)},{transform:'none'}],240,delay)
     }
-    glide(quote,inverse('quote'));glide(date,inverse('date'));glide(action,-dy)
+    glide(quote,inverse('quote'))
+    if(date && first.date!==null && last.date!==null)glide(date,first.date-last.date)
+    glide(action,-dy)
 
     if(moving)setPulse({deltaY:dy})
 
     const reveal=()=>{
       animate(ink,[{opacity:fading?0:opacity,transform:shift(fading?inkTravel*7:inverse('ink'))},{opacity:1,transform:'none'}],220)
-      animate(dateText,[{opacity:fading?0:dateOpacity},{opacity:1}],180)
+      const nextDateText=maybe('.date-ink')
+      if(nextDateText)animate(nextDateText,[{opacity:fading?0:dateOpacity},{opacity:1}],180)
     }
     const inkTravel=moving?direction:0
     if(fading){
-      animate(dateText,[{opacity:dateOpacity},{opacity:0}],swapAt,0,exitCurve)
+      if(dateText)animate(dateText,[{opacity:dateOpacity},{opacity:0}],swapAt,0,exitCurve)
       animate(ink,[{opacity,transform:shift(inverse('ink'))},{opacity:0,transform:shift(inverse('ink')-inkTravel*8)}],swapAt,0,exitCurve,()=>{
         flushSync(()=>setShown(item))
         reveal()
       })
     }else reveal()
-  },[item.quoteId,item.quoteText,item.entryDate,direction,enabled])
-  const current=shown.quoteId===item.quoteId && shown.quoteText===item.quoteText && shown.entryDate===item.entryDate
+  },[item.quoteId,item.quoteText,item.entryDate,item.datePrecision,direction,enabled])
+  const current=shown.quoteId===item.quoteId && shown.quoteText===item.quoteText && shown.entryDate===item.entryDate &&
+    shown.datePrecision===item.datePrecision
   return {copy,shown:current?item:shown,pulse}
 }

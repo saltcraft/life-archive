@@ -1,3 +1,4 @@
+import type {DatePrecision} from '../core/displayDate'
 import type { DiscoveryItem } from '../entrances/types'
 import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
@@ -20,13 +21,26 @@ export function validReadingPrefs(p:ReadingPrefs){
 export type ImportMode = 'single'|'new'|'existing'
 export interface PhotoMetadata {key:string; mode:ImportMode; precision:string; date?:string; title?:string; note?:string; set_id?:string}
 export type ArchiveKind='entry'|'photo'|'photo_set'
-export interface ArchiveItem {kind:ArchiveKind;id:string;title?:string|null}
+export interface ArchiveItem {kind:ArchiveKind;id:string;title?:string|null;entry_date?:string;date_precision?:DatePrecision}
 export interface BinItem extends ArchiveItem {deleted_at:string;purging:number;protected_history?:number}
 export type ArchiveOperation={action:'move';item:ArchiveItem}|{action:'restore'|'purge';item:BinItem}
 export type OnArchiveChange = (clueId?:string)=>void
 export type StorageDegradedReason = 'blocked' | 'quota' | 'failed'
 export type StorageStatus = {degraded:boolean; reason?:StorageDegradedReason; writeFailed?:boolean}
+export type ExportKind='readable'|'backup'
+export interface ExportReceipt {filename:string;sha256:string;size:number;counts:{entries:number;photos:number;quotes:number;responses:number}}
+export function downloadFile(url:string,name:string){
+  const a=document.createElement('a')
+  a.href=url;a.download=name
+  document.body.append(a);a.click();a.remove()
+}
+import type {Confirmation, Preview, Result} from '../core/batchImport'
 export interface DataAdapter {
+  readonly supportsHeic?: boolean
+  previewBatch(files:File[]):Promise<Preview>
+  commitBatch(payload:Confirmation):Promise<Result>
+  readonly exportKinds:readonly ExportKind[]
+  exportArchive(kind:ExportKind):Promise<ExportReceipt>
   storageStatus?():StorageStatus
   onStorageStatusChange?(listener:(status:StorageStatus)=>void):()=>void
   moveBatch(items:ArchiveItem[]):Promise<{moved:number}>

@@ -6,13 +6,15 @@ import json
 import re
 import secrets
 import socket
+import time
+from datetime import datetime, timezone
 import sqlite3
 import stat
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile
 
-from . import db, fixture_seed, importer, random_pool, photo_import, preferences, archive_trash
+from . import archive_export, batch_import, db, fixture_seed, importer, random_pool, photo_import, preferences, archive_trash
 
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
@@ -54,7 +56,7 @@ def fixture_get(c, path, args, root):
     if path == "entry-count":
         return c.execute("SELECT count(*) FROM entries WHERE deleted_at IS NULL").fetchone()[0]
     if path in ("entries","catalog"):
-        return db.rows(c,"SELECT * FROM entries WHERE deleted_at IS NULL ORDER BY entry_date,entry_id")
+        return db.rows(c,"SELECT * FROM entries WHERE deleted_at IS NULL ORDER BY CASE WHEN entry_date='' THEN 1 ELSE 0 END,entry_date,entry_id")
     if path == "search":
         phrase = value("q")
         return db.rows(c, """SELECT entry_id,para_id,seq_no,text_raw FROM paragraphs JOIN entries USING(entry_id)
@@ -74,17 +76,17 @@ def fixture_get(c, path, args, root):
     if path == "photos":
         return [photo_import.for_display(p) for p in db.rows(c,"SELECT * FROM photos WHERE deleted_at IS NULL ORDER BY photo_id")]
     if path == "curation":
-        return dict(entries=db.rows(c, """SELECT e.entry_id,e.title_raw,e.entry_date,
+        return dict(entries=db.rows(c, """SELECT e.entry_id,e.title_raw,e.entry_date,e.date_precision,
                     EXISTS(SELECT 1 FROM quotes q WHERE q.entry_id=e.entry_id AND q.status='user_confirmed') AS has_quote,
                     EXISTS(SELECT 1 FROM entry_ai_links a WHERE a.entry_id=e.entry_id AND a.link_status='linked') AS has_ai,
                     EXISTS(SELECT 1 FROM entry_ai_links a WHERE a.entry_id=e.entry_id AND a.link_status='confirmed_none') AS confirmed_none
-                    FROM entries e WHERE e.deleted_at IS NULL ORDER BY entry_date,entry_id"""),
+                    FROM entries e WHERE e.deleted_at IS NULL ORDER BY CASE WHEN entry_date='' THEN 1 ELSE 0 END,entry_date,entry_id"""),
                     dismissed=db.rows(c,"SELECT entry_id,dismiss_kind FROM curation_dismissals JOIN entries USING(entry_id) WHERE deleted_at IS NULL"),
                     candidates=db.rows(c,"SELECT entry_id,quote_id,quote_text FROM quotes JOIN entries USING(entry_id) WHERE deleted_at IS NULL AND status='ai_candidate' ORDER BY quotes.created_at"))
     if path == "simulate":
         return random_pool.simulate(c,value("mode","equal_entry"),int(value("seed","24")))
     if path == "discovery":
-        quotes = db.rows(c,"""SELECT q.quote_id,q.entry_id,q.quote_text,q.para_id,q.char_end,e.entry_date,
+        quotes = db.rows(c,"""SELECT q.quote_id,q.entry_id,q.quote_text,q.para_id,q.char_end,e.entry_date,e.date_precision,
                               coalesce(q.weight_override, 1) AS weight_override,
                               (SELECT count(*) FROM entries WHERE deleted_at IS NULL) AS entry_count,
                               EXISTS(SELECT 1 FROM entry_ai_links l WHERE l.entry_id=q.entry_id
@@ -122,9 +124,37 @@ def fixture_get(c, path, args, root):
         item["links"] = db.rows(c,"SELECT entry_id,placement FROM entry_photo_links JOIN entries USING(entry_id) WHERE photo_id=? AND deleted_at IS NULL AND confirmed_by_user=1",(key,))
         return item
     if kind == "images":
-        row = single(c,"SELECT derived_rel_path FROM photos WHERE photo_id=? AND deleted_at IS NULL",(key,))
-        return photo_import.read_image(root, row["derived_rel_path"])
+        row = single(c,"SELECT derived_rel_path,sha256 FROM photos JOIN sources ON orig_source_id=source_id WHERE photo_id=? AND deleted_at IS NULL",(key,))
+        return photo_import.read_image(root, row["derived_rel_path"], row["sha256"])
     raise KeyError("route")
+
+
+class Download:
+    def __init__(self,path,filename,*,blob=False):
+        self.path = path
+        self.stream = path.open("rb")
+        self.headers = [("Accept-Ranges","none"),("Content-Type","application/octet-stream" if blob else "application/zip"),
+                        ("Content-Length",str(path.stat().st_size))]
+        if not blob:
+            self.headers.append(("Content-Disposition",f'attachment; filename="{filename}"'))
+
+    def __iter__(self):
+        try:
+            while chunk := self.stream.read(65536):
+                yield chunk
+        finally:
+            self.close()
+
+    def close(self):
+        self.stream.close()
+        self.path.unlink(missing_ok=True)
+
+
+def remove_export(path):
+    try:
+        db.local(path).unlink(missing_ok=True)
+    except PermissionError:
+        pass  # A download may still be streaming on Windows.
 
 
 class Application:
@@ -143,6 +173,38 @@ class Application:
             fixture_seed.seed(self.root)
         with closing(db.connect(self.root, create=(scope == "personal"), scope=scope)) as c:
             archive_trash.recover(c, self.root)
+            if scope == "personal":
+                db.local(self.root / "photos_orig").mkdir(exist_ok=True)
+                if not db.prefs_path(self.root).exists():
+                    preferences.write(self.root, preferences.DEFAULTS)
+        self.tickets = {}
+        batch_import.cleanup(self.root/"import_tmp", startup=True)
+        for leftover in db.local(self.root/"export_tmp").glob("*.zip"):
+            remove_export(leftover)
+
+    def export(self,kind):
+        folder = db.local(self.root/"export_tmp")
+        folder.mkdir(exist_ok=True)
+        now = time.monotonic()
+        for token,(expires,path,_) in list(self.tickets.items()):
+            if expires <= now:
+                del self.tickets[token]
+                remove_export(path)
+        for leftover in folder.glob("*.zip"):
+            try:
+                old = db.local(leftover).stat().st_mtime < time.time()-600
+            except FileNotFoundError:
+                continue  # The streaming response already removed it.
+            if old:
+                remove_export(leftover)
+        ticket = secrets.token_urlsafe(24)
+        path = db.local(folder/(ticket+".zip"))
+        builder = archive_export.build_readable_zip if kind=="readable" else archive_export.build_backup_zip
+        receipt = builder(self.root,path)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        filename = f"LifeArchive-{kind.title()}-{self.scope}-{stamp}.zip"
+        self.tickets[ticket] = (time.monotonic()+120,path,filename)
+        return dict(receipt,ticket=ticket,filename=filename)
 
     def authorized_write(self, env):
         origin = "http://" + self.host
@@ -161,29 +223,37 @@ class Application:
             return "403 Forbidden", {}
         if env["REQUEST_METHOD"] != "POST" or (path != "prefs" and (
                 (path == "fixture/reset" and self.scope != "fixture") or path not in ("imports","curation","photos/import","fixture/reset",
-                    "trash/list","trash/move","trash/restore","trash/purge",
+                    "imports/batch-preview","imports/batch-commit","exports/readable","exports/backup","trash/list","trash/move","trash/restore","trash/purge",
                     "trash/move-batch","trash/restore-all","trash/purge-all"))):
             raise KeyError("route")
         photos = path == "photos/import"
         content_type = env.get("CONTENT_TYPE","")
-        expected = "multipart/form-data" if photos else "application/json"
+        preview = path == "imports/batch-preview"
+        expected = "multipart/form-data" if photos or preview else "application/json"
         if content_type.partition(";")[0].strip().lower() != expected:
-            return "415 Unsupported Media Type", {}
+            return "415 Unsupported Media Type", {"error":"上传格式无效"} if path.startswith("imports/batch-") else {}
         size = int(env.get("CONTENT_LENGTH") or 0)
-        if not 0 < size <= (photo_import.BODY_LIMIT if photos else LIMIT):
-            return "413 Payload Too Large", {}
+        if not 0 < size <= (photo_import.BODY_LIMIT if photos else batch_import.BODY_LIMIT if preview else LIMIT):
+            return "413 Payload Too Large", {"error":"批量上传上限为 256 MiB" if preview else "确认数据体积超限"} if path.startswith("imports/batch-") else {}
         raw = env["wsgi.input"].read(size)
         if len(raw) != size:
             raise ValueError("incomplete request")
         try:
+            if preview:
+                with closing(db.connect(self.root)) as c:
+                    return "200 OK", batch_import.preview_batch(c,self.root,content_type,raw,self.root/"import_tmp")
             if photos:
                 meta, files = photo_import.unpack(content_type, raw)
                 with closing(db.connect(self.root)) as c:
                     return "200 OK", photo_import.save(c,self.root,meta,files)
             p = json.loads(raw)
+            if path.startswith("exports/") and p == {}:
+                return "200 OK", self.export(path.split("/")[1])
             if path == "prefs":
                 return "200 OK", preferences.write(self.root,p)
             with closing(db.connect(self.root)) as c:
+                if path == "imports/batch-commit":
+                    return "200 OK", batch_import.commit_batch(c,self.root,self.root/"import_tmp",p["preview_token"],p)
                 if path == "trash/list" and p == {}:
                     return "200 OK", archive_trash.contents(c)
                 if path in ("trash/move-batch","trash/restore-all","trash/purge-all"):
@@ -193,31 +263,46 @@ class Application:
                 if path == "fixture/reset":
                     if p != {"confirm":"reset-fixture"}:
                         raise ValueError("reset confirmation")
+                    batch_import.cleanup(self.root/"import_tmp",startup=True)
                     fixture_seed.reset(c,self.root)
                     self.token = secrets.token_urlsafe(32)
                     return "200 OK", {"session_token":self.token}
                 if path == "curation" and p["payload"]["kind"] not in ("response","quote","confirm_quote","archive_quote","photo_link","reminder"):
                     raise ValueError("curation action")
                 return "200 OK", {"id":importer.submit(c,p["idempotency_key"],p["payload"])}
-        except (KeyError,AttributeError,TypeError,ValueError,sqlite3.IntegrityError):
+        except (KeyError,AttributeError,TypeError,ValueError,sqlite3.IntegrityError) as err:
+            if path.startswith("imports/batch-"):
+                messages={"upload limit":"批量上传上限为 256 MiB","ZIP nesting":"压缩包嵌套过深","ZIP size limit":"展开体积超过 512 MiB","ZIP member limit":"单批超过 2000 个文件",
+                          "upload limit or manifest":"上传超过限额或文件清单无效","preview expired":"预览已过期，请重新选择","entry date or precision":"篇目日期与精度不符",
+                          "unsupported ZIP compression":"仅支持 Store 或 Deflate 压缩","invalid relative path":"文件相对路径无效"}
+                return "400 Bad Request", {"error":messages.get(str(err),"文件格式或确认数据无效")}
             return "400 Bad Request", {}
 
     def dispatch(self, env):
         full = env["PATH_INFO"]
-        if env.get("HTTP_HOST") != self.host:
-            raise KeyError("route")
-        method = env["REQUEST_METHOD"]
-        if method == "GET" and full in ("/favicon.ico", self.prefix + "favicon.ico"):
-            from . import app_icon
-            return "200 OK", ("image/x-icon", app_icon.ico_bytes())
-        if not full.startswith(self.prefix):
+        if (env.get("HTTP_HOST") == self.host and env["REQUEST_METHOD"] == "GET"
+                and full in ("/favicon.ico", self.prefix + "favicon.ico")):
+            from .app_icon import ico_bytes
+            return "200 OK", ("image/x-icon", ico_bytes())
+        if env.get("HTTP_HOST") != self.host or not full.startswith(self.prefix):
             raise KeyError("route")
         path = full[len(self.prefix):]
+        method = env["REQUEST_METHOD"]
         if method in ("POST","PATCH","DELETE","PUT"):
             with self.write_lock:
                 return self.write(env, path)
         if method != "GET":
             return "405 Method Not Allowed", {}
+        if path.startswith("exports/download/"):
+            with self.write_lock:
+                expires, file, filename = self.tickets.pop(path.removeprefix("exports/download/"))
+                if expires <= time.monotonic():
+                    remove_export(file)
+                    raise KeyError("expired ticket")
+                # The browser saves the Blob itself. Attachment headers can trigger
+                # a third-party download manager even on a fetch request.
+                blob = parse_qs(env.get("QUERY_STRING","")).get("delivery") == ["blob"]
+                return "200 OK", Download(file,filename,blob=blob)
         if path == "" or path.startswith("assets/"):
             try:
                 return "200 OK", static_asset(path)
@@ -226,7 +311,7 @@ class Application:
         if path == "prefs":
             return "200 OK", preferences.read(self.root)
         if path == "session":
-            return "200 OK", dict(scope=self.scope,writable=True,session_token=self.token,allow_scope_switch=False,
+            return "200 OK", dict(heif_supported=photo_import.HEIF_AVAILABLE,scope=self.scope,writable=True,session_token=self.token,allow_scope_switch=False,
                                   label=importer.LABEL if self.scope=="fixture" else None)
         with closing(db.connect(self.root)) as c:
             return "200 OK",fixture_get(c,path,parse_qs(env.get("QUERY_STRING","")),self.root)
@@ -242,12 +327,20 @@ class Application:
             status,obj = "503 Service Unavailable",{}
         except Exception:
             status,obj = "500 Internal Server Error",{}
+        if isinstance(obj,Download):
+            try:
+                start(status,HEADERS+obj.headers)
+            except BaseException:
+                obj.close()
+                raise
+            return obj
         if isinstance(obj,tuple):
             mime,body = obj
         else:
             mime,body = "application/json; charset=utf-8",db.encoded(obj)
         start(status,HEADERS+[("Content-Type",mime),("Content-Length",str(len(body)))])
         return [body]
+
 
 
 def listener(app):
@@ -258,7 +351,7 @@ def listener(app):
         sock.listen(32)
         app.host = "127.0.0.1:" + str(sock.getsockname()[1])
         return create_server(app,sockets=[sock],expose_tracebacks=False,ident="LA",
-                             max_request_body_size=photo_import.BODY_LIMIT+1,inbuf_overflow=photo_import.BODY_LIMIT+1,
+                             max_request_body_size=max(photo_import.BODY_LIMIT,batch_import.BODY_LIMIT)+1,inbuf_overflow=max(photo_import.BODY_LIMIT,batch_import.BODY_LIMIT)+1,
                              outbuf_overflow=photo_import.FILE_LIMIT+1,asyncore_loop_timeout=1,clear_untrusted_proxy_headers=True)
     except BaseException:
         sock.close()

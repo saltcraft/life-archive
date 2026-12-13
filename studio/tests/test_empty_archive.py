@@ -1,11 +1,12 @@
 """Cold-start regressions using only fictional text and generated images."""
 from contextlib import closing
 import json
+from zipfile import ZipFile
 from pathlib import Path
 import tempfile
 import unittest
 
-from studio.backend import backup_restore, db, server
+from studio.backend import archive_export, backup_restore, db, server
 from studio.tests.test_backend import invoke
 from studio.tests.test_rc2 import form, picture
 
@@ -105,3 +106,25 @@ class EmptyArchiveTests(unittest.TestCase):
             self.assertEqual(backup_restore.snapshot(source), backup_restore.snapshot(copy))
         backup_restore.verify_restore(bundle, self.work / "rehearsal", scope="personal")
         self.assertEqual(self.request("entry-count"), 1)
+
+    def test_zip_restore_and_scope(self):
+        self.populate()
+        archive = self.work / "backup.zip"
+        readable = self.work / "readable.zip"
+        archive_export.build_readable_zip(self.app.root, readable)
+        with ZipFile(readable) as z:
+            self.assertIsNone(z.testzip())
+            self.assertTrue(any("/entries/" in name for name in z.namelist()))
+        backup_restore.export_backup_zip(self.app.root, archive)
+        with self.assertRaises(ValueError):
+            backup_restore.export_backup_zip(self.app.root, self.app.root/"nested.zip")
+        with ZipFile(archive) as z:
+            self.assertNotIn("external_readonly_pointer", json.loads(z.read("manifest.json")))
+        with self.assertRaises(ValueError):
+            backup_restore.restore(archive, self.work / "wrong", scope="fixture")
+        copy = backup_restore.restore(archive, self.work / "copy", scope="personal")
+        for _ in range(2):
+            self.assertEqual(self.request("entry-count", app=self.open(copy)), 1)
+        backup_restore.verify_restore(archive, self.work / "exercise", scope="personal")
+        self.assertEqual(self.request("entry-count"), 1)
+        self.assertEqual(self.request("entry-count", app=self.open(self.work / "exercise")), 2)

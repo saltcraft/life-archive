@@ -10,16 +10,24 @@ import re
 import stat
 from uuid import uuid4
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from . import db, importer
+
+try:
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+    HEIF_AVAILABLE = True
+except (ImportError, OSError):
+    HEIF_AVAILABLE = False
 
 FILE_LIMIT = 12 * 1024 * 1024
 BATCH_LIMIT = 24 * 1024 * 1024
 BODY_LIMIT = BATCH_LIMIT + 128 * 1024
 MAX_FILES = 12
 FORMATS = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"), "WEBP": ("webp", "image/webp")}
-ORIGINAL = re.compile(r"photos_orig/([0-9a-f]{64})\.(jpg|png|webp)")
+ORIGINAL = re.compile(r"photos_orig/([0-9a-f]{64})\.(jpg|png|webp|heic|heif)")
+DERIVED = re.compile(r"photos_derived/([0-9a-f]{64})\.jpg")
 SEED = re.compile(r"assets/FP[0-9]+\.svg")
 
 
@@ -29,6 +37,29 @@ def inspect(name, data):
     ext = PurePath(name).suffix.lower().lstrip(".")
     if ext == "jpeg":
         ext = "jpg"
+    if ext in ("heic", "heif"):
+        if not HEIF_AVAILABLE:
+            raise ValueError("HEIC/HEIF decoder unavailable")
+        try:
+            with Image.open(BytesIO(data), formats=("HEIF",)) as im:
+                if pillow_heif.get_file_mimetype(data) not in ("image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"):
+                    raise ValueError("HEIF signature")
+                if im.width * im.height > 40_000_000 or max(im.size) > 32768:
+                    raise ValueError("image dimensions")
+                # pillow-heif 1.8.1 normalizes EXIF even on EXIF-only files.
+                # libheif applies container transforms before Pillow sees pixels.
+                orientation = im.info.get("original_orientation")
+                if orientation in range(2, 9):
+                    frame = im._heif_file[im.tell()]
+                    if not any(t[0] in ("irot", "imir") for t in frame._c_image.transformations):
+                        im.getexif()[274] = orientation
+                upright = ImageOps.exif_transpose(im)
+                output = BytesIO()
+                upright.convert("RGB").save(output, "JPEG", quality=92, icc_profile=im.info.get("icc_profile"))
+                ops = [{"op":"heic_to_jpeg","quality":92,"transposed":True}]
+                return ext, upright.width, upright.height, db.encoded(ops).decode(), output.getvalue()
+        except (EOFError, OSError, SyntaxError, RuntimeError, Image.DecompressionBombError) as err:
+            raise ValueError("invalid HEIF image") from err
     if ext not in ("jpg", "png", "webp"):
         raise ValueError("image extension")
     try:
@@ -46,7 +77,7 @@ def inspect(name, data):
     except (OSError, SyntaxError, Image.DecompressionBombError, UnidentifiedImageError) as err:
         raise ValueError("invalid image") from err
     operations = [{"op":"exif_orientation","value":orientation}] if orientation in range(2,9) else []
-    return ext, w, h, db.encoded(operations).decode()
+    return ext, w, h, db.encoded(operations).decode(), None
 
 
 def unpack(content_type, body):
@@ -86,10 +117,13 @@ def date_value(meta):
 
 
 def store_copy(root, rel, raw, created):
+    match = ORIGINAL.fullmatch(rel) or DERIVED.fullmatch(rel)
+    if not match or db.digest(raw) != match[1]:
+        raise ValueError("copy fingerprint")
     path = db.media_path(root, rel)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        if db.digest(path.read_bytes()) != ORIGINAL.fullmatch(rel)[1]:
+        if db.digest(path.read_bytes()) != match[1]:
             raise ValueError("stored fingerprint")
         return
     temp = db.local(path.with_name("upload-" + uuid4().hex + ".tmp"))
@@ -105,6 +139,12 @@ def store_copy(root, rel, raw, created):
         temp.unlink(missing_ok=True)
 
 
+def remove_copies(created):
+    for path in created:
+        db.local(path).chmod(stat.S_IWRITE | stat.S_IREAD)
+        path.unlink(missing_ok=True)
+
+
 def save(c, root, meta, files):
     token, mode = meta.get("key"), meta.get("mode")
     if not isinstance(token, str) or not 0 < len(token.strip()) <= 200 or mode not in ("single", "new", "existing"):
@@ -117,11 +157,12 @@ def save(c, root, meta, files):
         raise ValueError("batch")
     images = []
     for name, raw in files:
-        suffix, width, height, operations = inspect(name, raw)
+        suffix, width, height, operations, derived = inspect(name, raw)
         sha = db.digest(raw)
-        images.append((f"photos_orig/{sha}.{suffix}", sha, width, height, operations, raw))
+        images.append((f"photos_orig/{sha}.{suffix}", sha, width, height, operations, raw, derived))
     fingerprint = db.digest(db.encoded(["photo-import",meta,[i[1] for i in images]]))
-    with db.transaction(c):
+    created = []
+    with db.transaction(c, on_rollback=lambda: remove_copies(created)):
         receipt = c.execute("SELECT payload_sha256,result_entity_id,status FROM import_jobs WHERE idempotency_key=?", (token,)).fetchone()
         if receipt:
             if receipt[0] != fingerprint or receipt[2]!='committed':
@@ -130,31 +171,29 @@ def save(c, root, meta, files):
         group = meta.get("set_id") if mode == "existing" else None
         if mode == "existing" and not c.execute("SELECT 1 FROM photo_sets WHERE set_id=? AND deleted_at IS NULL", (group,)).fetchone():
             raise ValueError("photo set")
-        stamp, ids, created = db.now(), [], []
-        try:
-            for rel, sha, w, h, operations, raw in images:
-                store_copy(root, rel, raw, created)
-                key = importer.next_id(c, "photo")
-                source = key+"-src"
-                c.execute("INSERT INTO sources VALUES(?,?,'photo_orig',?,?,1,?)", (source,c.scope,rel,sha,stamp))
-                c.execute("INSERT INTO photos(photo_id,dataset_scope,orig_source_id,derived_rel_path,derived_ops_json,width,height,has_inner_margin,taken_date_raw,date_precision,caption_raw,caption_written_at) VALUES(?,?,?,?,?,?,?,0,?,?,?,?)",
-                          (key,c.scope,source,rel,operations,w,h,day,precision,note,stamp if note else None))
-                ids.append(key)
-            if mode == "new":
-                group = importer.next_id(c, "photo_set")
-                importer.add_set(c, dict(photo_ids=ids,title_raw=title,date_hint=day,set_note_raw=note,
-                                         set_note_written_at=stamp[:10] if note else None),group,stamp)
-            elif mode == "existing":
-                offset = c.execute("SELECT COALESCE(MAX(item_order),0) FROM photo_set_items WHERE set_id=?", (group,)).fetchone()[0]
-                c.executemany("INSERT INTO photo_set_items VALUES(?,?,?)", [(group,k,n) for n,k in enumerate(ids,offset+1)])
-            result = {"photo_ids":ids,"set_id":group}
-            c.execute("INSERT INTO import_jobs VALUES(?,?,?,'committed',?,?,?)",
-                      (importer.next_id(c,"job"),token,fingerprint,db.encoded(result).decode(),stamp,stamp))
-        except BaseException:
-            for path in created:
-                path.chmod(stat.S_IWRITE | stat.S_IREAD)
-                path.unlink()
-            raise
+        stamp, ids = db.now(), []
+        for rel, sha, w, h, operations, raw, derived in images:
+            store_copy(root, rel, raw, created)
+            display = rel
+            if derived is not None:
+                display = f"photos_derived/{db.digest(derived)}.jpg"
+                store_copy(root, display, derived, created)
+            key = importer.next_id(c, "photo")
+            source = key+"-src"
+            c.execute("INSERT INTO sources VALUES(?,?,'photo_orig',?,?,1,?)", (source,c.scope,rel,sha,stamp))
+            c.execute("INSERT INTO photos(photo_id,dataset_scope,orig_source_id,derived_rel_path,derived_ops_json,width,height,has_inner_margin,taken_date_raw,date_precision,caption_raw,caption_written_at) VALUES(?,?,?,?,?,?,?,0,?,?,?,?)",
+                      (key,c.scope,source,display,operations,w,h,day,precision,note,stamp if note else None))
+            ids.append(key)
+        if mode == "new":
+            group = importer.next_id(c, "photo_set")
+            importer.add_set(c, dict(photo_ids=ids,title_raw=title,date_hint=day,set_note_raw=note,
+                                     set_note_written_at=stamp[:10] if note else None),group,stamp)
+        elif mode == "existing":
+            offset = c.execute("SELECT COALESCE(MAX(item_order),0) FROM photo_set_items WHERE set_id=?", (group,)).fetchone()[0]
+            c.executemany("INSERT INTO photo_set_items VALUES(?,?,?)", [(group,k,n) for n,k in enumerate(ids,offset+1)])
+        result = {"photo_ids":ids,"set_id":group}
+        c.execute("INSERT INTO import_jobs VALUES(?,?,?,'committed',?,?,?)",
+                  (importer.next_id(c,"job"),token,fingerprint,db.encoded(result).decode(),stamp,stamp))
     return result
 
 
@@ -167,14 +206,24 @@ def for_display(photo):
     return photo
 
 
-def read_image(root, rel):
+def read_image(root, rel, source_sha=None):
     if SEED.fullmatch(rel):
-        return "image/svg+xml", db.media_path(root, rel).read_bytes()
-    match = ORIGINAL.fullmatch(rel)
+        if source_sha is None:
+            from contextlib import closing
+            with closing(db.connect(root)) as c:
+                row = c.execute("SELECT sha256 FROM sources WHERE rel_path=?", (rel,)).fetchone()
+                if not row:
+                    raise ValueError("unregistered seed")
+                source_sha = row[0]
+        data = db.media_path(root, rel).read_bytes()
+        if db.digest(data) != source_sha:
+            raise ValueError("seed fingerprint")
+        return "image/svg+xml", data
+    match = ORIGINAL.fullmatch(rel) or DERIVED.fullmatch(rel)
     if not match:
         raise ValueError("image reference")
     data = db.media_path(root, rel).read_bytes()
     if db.digest(data) != match[1]:
         raise ValueError("image fingerprint")
-    mime = {ext:mime for ext,mime in FORMATS.values()}[match[2]]
+    mime = {"jpg":"image/jpeg", "png":"image/png", "webp":"image/webp", "heic":"image/heic", "heif":"image/heif"}[PurePath(rel).suffix[1:]]
     return mime, data

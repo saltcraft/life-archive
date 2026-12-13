@@ -321,13 +321,21 @@ def native_session(site, scope, profile, icon, record, win):
                                        creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
 
 
+def mutex_key(args, profile):
+    key = args.scope
+    if db.IS_EXTERNAL_DATA:
+        key += "_" + db.digest(os.fsencode(str(db.DATA).casefold()))[:24]
+    if CHECKS in profile.parents:
+        key += "_" + db.digest(os.fsencode(str(profile).casefold()))[:24]
+        if args.instance_key:
+            key += "_" + args.instance_key
+    return key
+
+
 def launch(args, root, profile, win):
     from . import server
     record = db.local(profile / "instance.json")
-    key = args.scope
-    if CHECKS in profile.parents:
-        key += "_" + (args.instance_key or db.digest(os.fsencode(str(profile).casefold()))[:24])
-    with win.mutex(key) as first:
+    with win.mutex(mutex_key(args, profile)) as first:
         if not first:
             focus_existing(win, record)
             return
@@ -395,7 +403,7 @@ def shortcut(directory, scope, icon_dir, *, install=False):
     from .app_icon import write_icon
     if not install:
         directory = Path(directory).absolute()
-        if directory == db.PERSONAL or db.PERSONAL in directory.parents:
+        if db.is_personal_path(directory):
             raise ValueError("shortcut directory")
         directory = db.local(directory)
     directory.mkdir(parents=True, exist_ok=True)

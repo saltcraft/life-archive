@@ -153,7 +153,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(invoke(self.app,"prefs")[2]),{"font":0,"resume":True})
         p={"font":2,"resume":False}
         self.assertEqual(self.post("prefs",db.encoded(p))[0],200)
-        self.assertEqual(db.prefs_path(db.LIVE),db.DATA/"prefs.json")
+        self.assertEqual(db.prefs_path(db.LIVE),db.LIVE/"prefs.json")
         self.assertEqual(json.loads(db.prefs_path(self.root).read_bytes()),p)
         for invalid in [{**p,"font":True},{**p,"font":4},{**p,"resume":1},{**p,"diary":"x"}]:
             self.assertEqual(self.post("prefs",db.encoded(invalid))[0],400)
@@ -185,8 +185,8 @@ class ReleaseTests(unittest.TestCase):
             backup_restore.restore(bundle,area)
             app=server.Application("fixture",area);app.host=self.app.host
             self.assertEqual(invoke(app,"images/FP10")[2],raw)
-            self.assertEqual(next((self.work/"photos_orig").iterdir()).read_bytes(),raw)
-            self.assertFalse((area/"photos_orig").exists())
+            self.assertEqual(next((area/"photos_orig").iterdir()).read_bytes(),raw)
+            self.assertFalse((self.work/"photos_orig").exists())
 
     def test_rotated_jpeg_preserves_encoded_pixels_and_reader_aspect(self):
         data=BytesIO();orientation=Image.Exif();orientation[274]=6

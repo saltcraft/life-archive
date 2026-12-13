@@ -62,16 +62,37 @@ def text_value(p, name):
     return v
 
 
-def add_entry(c, p, key, stamp):
-    title = text_value(p, "title_raw")
-    date.fromisoformat(text_value(p, "entry_date"))
+def entry_date(raw, precision):
+    if precision == "unknown" and raw in (None, ""):
+        return ""
+    if isinstance(raw, str):
+        if precision == "exact" and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw):
+            date.fromisoformat(raw)
+            return raw
+        if precision == "month" and re.fullmatch(r"[0-9]{4}-[0-9]{2}", raw):
+            date.fromisoformat(raw + "-01")
+            return raw
+        if precision == "year" and re.fullmatch(r"[0-9]{4}", raw) and int(raw):
+            return raw
+    raise ValueError("entry date or precision")
+
+
+def add_entry(c, p, key, stamp, *, source_kind="manual_entry"):
+    title = p.get("title_raw")
+    if title is not None and (not isinstance(title, str) or len(title) > 2000):
+        raise ValueError("title_raw")
+    title = title if title and title.strip() else ""
+    precision = p.get("date_precision", "exact")
+    day = entry_date(p.get("entry_date"), precision)
+    if source_kind not in ("manual_entry", "markdown_import"):
+        raise ValueError("entry source kind")
     lines = p["paragraphs"]
     if not isinstance(lines, list) or not all(isinstance(t, str) for t in lines) or not any(t.strip() for t in lines):
         raise ValueError("paragraphs")
     source = key + "-source"
-    c.execute("INSERT INTO sources VALUES(?,?,'manual_entry',NULL,?,1,?)", (source, c.scope, digest(encoded(p)), stamp))
-    c.execute("INSERT INTO entries(entry_id,dataset_scope,title_raw,entry_date,written_time_raw,backfill_note,source_id,para_start,para_end,created_at) VALUES(?,?,?,?,?,?,?,NULL,NULL,?)",
-              (key,c.scope,title,p["entry_date"],p.get("written_time_raw"),p.get("backfill_note"),source,stamp))
+    c.execute("INSERT INTO sources VALUES(?,?,?,NULL,?,1,?)", (source, c.scope, source_kind, digest(encoded(p)), stamp))
+    c.execute("INSERT INTO entries(entry_id,dataset_scope,title_raw,entry_date,date_precision,written_time_raw,backfill_note,source_id,para_start,para_end,created_at) VALUES(?,?,?,?,?,?,?,?,NULL,NULL,?)",
+              (key,c.scope,title,day,precision,p.get("written_time_raw"),p.get("backfill_note"),source,stamp))
     c.executemany("INSERT INTO paragraphs VALUES(?,?,?,?,?,?,?)",
                   [(f"{key}-P{i}",key,i,None,t,int(not t.strip()),t[:len(t)-len(t.lstrip())])
                    for i,t in enumerate(lines,1)])
@@ -88,18 +109,20 @@ def add_quote(c, p, key, stamp):
               (key,p["entry_id"],p["para_id"],a,b,row[0][a:b],p["status"],stamp))
 
 
-def add_response(c, p, key, stamp):
+def add_response(c, p, key, stamp, *, source_kind="manual_entry"):
     blocks = p["blocks"]
     if not isinstance(blocks,list) or not blocks or any(not isinstance(b,dict) or b.get("type") not in
-            ("paragraph","user_followup","bullet","table","rule","gap_notice") for b in blocks):
+            ("quote","heading","paragraph","user_followup","bullet","table","rule","gap_notice") for b in blocks):
         raise ValueError("response structure")
     entries = p["entry_ids"]
-    if not isinstance(entries,list) or not entries or len(set(entries)) != len(entries):
+    if not isinstance(entries,list) or (not entries and source_kind!='markdown_import') or len(set(entries)) != len(entries):
         raise ValueError("entry links")
     source = key + "-source"
-    c.execute("INSERT INTO sources VALUES(?,?,'manual_entry',NULL,?,1,?)", (source,c.scope,digest(encoded(p)),stamp))
+    c.execute("INSERT INTO sources VALUES(?,?,?,NULL,?,1,?)", (source,c.scope,source_kind,digest(encoded(p)),stamp))
     c.execute("INSERT INTO ai_responses VALUES(?,?,?,?,?,NULL,NULL,?,?)",
-              (key,c.scope,text_value(p,"title_raw"),p.get("response_date"),source,encoded(blocks).decode(),stamp))
+              (key,c.scope,p["title_raw"] if source_kind=="markdown_import" else text_value(p,"title_raw"),p.get("response_date"),source,encoded(blocks).decode(),stamp))
+    if not entries:
+        c.execute("INSERT INTO entry_ai_links VALUES(?,NULL,?,'orphan_missing_input',?)", (key+':orphan',key,'导入时未匹配日记'))
     for entry in entries:
         require_active(c,"entry",entry)
         c.execute("DELETE FROM entry_ai_links WHERE entry_id=? AND response_id IS NULL", (entry,))

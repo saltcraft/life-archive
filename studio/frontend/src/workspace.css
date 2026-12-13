@@ -12,6 +12,15 @@
 .work-sheet label{display:grid;gap:5px;font-size:13px;margin:10px 0;color:#515f53}
 .work-form,.work-fields>*{min-width:0}
 .work-sheet input,.work-sheet select,.work-sheet textarea,.command-panel input{display:block;width:100%;max-width:100%;padding:9px;border:1px solid #bac1b6;border-radius:3px;background:#faf8f2;color:#26362c;font:inherit}
+.batch-import input[type=checkbox]{width:auto;justify-self:start}.batch-import article>div{min-width:0;width:100%}.batch-import article p{white-space:pre-wrap}.batch-import input[hidden]{display:none}
+.batch-import fieldset{border:0;padding:0;margin:0;min-width:0}
+.batch-import h3{font:normal 18px/1.6 SimSun,serif;margin:18px 0 8px;color:#405e4c}
+.batch-actions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 14px;align-items:center}
+.batch-import .batch-actions .drop-zone{width:auto;flex:1 1 260px}
+.batch-hint{font-size:13px;line-height:1.6;color:#616d5f}
+.batch-warning,.batch-skipped{font-size:12px;line-height:1.6;color:#7d5824}
+.batch-skipped{margin:10px 0 14px;overflow-wrap:anywhere}
+.batch-skipped summary{cursor:pointer}
 .work-sheet textarea{resize:vertical;font:17px/1.7 SimSun,serif;white-space:pre-wrap}
 .work-fields label:first-child{flex:1 1 180px}
 .work-row{border-top:1px solid #d6d8cd;padding:15px 0;display:grid;justify-items:start;gap:6px;overflow-wrap:anywhere}
@@ -45,8 +54,8 @@ dialog .save-toast{max-width:calc(100% - 24px);bottom:16px}
 .photo-import{margin:14px 0}.photo-import button,.reset-fixture button{border:1px solid #b8c3b5;border-radius:15px;color:#36543e;padding:5px 13px}
 .photo-import form{max-width:36rem;padding-top:12px}.photo-import .import-fields{border:0;border-left:1px solid #bdc8b6;margin:0;padding:2px clamp(10px,2vw,18px) 10px;min-width:0}
 .photo-import input[hidden]{display:none}
-.photo-import .drop-zone{display:grid;place-items:center;gap:4px;width:100%;padding:16px 10px;border:1px dashed #a8b7a3;border-radius:9px;background:#f8f6ef;font:16px/1.5 "STZhongsong","STSong",serif}
-.drop-zone svg{opacity:.7}.photo-import .drop-zone:is(:hover,[data-over]){border-color:#5e7d65;background:#eef1e7}
+:is(.photo-import,.batch-import) .drop-zone{display:grid;place-items:center;gap:4px;width:100%;padding:16px 10px;border:1px dashed #a8b7a3;border-radius:9px;background:#f8f6ef;font:16px/1.5 "STZhongsong","STSong",serif}
+.drop-zone svg{opacity:.7}:is(.photo-import,.batch-import) .drop-zone:is(:hover,[data-over]){border-color:#5e7d65;background:#eef1e7}
 .file-previews{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}.file-previews img{width:48px;height:48px;padding:2px;border:1px solid #c8cdbd;border-radius:4px;object-fit:cover;image-orientation:from-image;background:#f7f5ed}
 .file-count{display:block;padding:6px 0 2px}.import-fields .pill-field{margin-top:13px}
 .set-choices .filter-pills{max-height:12rem;overflow:auto;flex-wrap:wrap;justify-content:flex-start;border-radius:10px}.set-choices .filter-pills .pill-label{white-space:normal;overflow-wrap:anywhere}
@@ -84,3 +93,7 @@ dialog .save-toast{max-width:calc(100% - 24px);bottom:16px}
 .archive-confirm::backdrop{background:rgb(39 53 42 / 18%)}
 .archive-confirm h2{font:20px/1.6 "STZhongsong","STSong",serif}.archive-confirm p{font-size:13px;line-height:1.7;margin:10px 0;overflow-wrap:anywhere}
 .archive-choices{justify-content:flex-end;margin-top:18px}.archive-choices button{border:1px solid #b6c3b2;border-radius:18px;padding:5px 13px}
+.batch-import .batch-check{display:flex;align-items:baseline;gap:8px}
+.batch-excerpt{font-size:13px;line-height:1.7;color:#536552}
+
+.heic-preview { display: inline-grid; place-items: center; min-width: 4rem; min-height: 3rem; background: #f4ead7; color: #624d34; border-radius: 4px; }

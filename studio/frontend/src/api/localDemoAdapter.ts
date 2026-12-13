@@ -1,21 +1,24 @@
+import {prepare,bodyKey,titleKey,validateChoice,type Confirmation,type Result} from '../core/batchImport'
+import {exportReadable,sha256Hex} from '../core/exportReadable'
+import {storedEntryTitle} from '../core/displayDate'
 import {defaultReadingPrefs as defaults,validReadingPrefs} from './adapter'
 import type {Album, ArchiveItem, ArchiveKind, ArchiveOperation, BinItem, DataAdapter, PhotoMetadata, StorageStatus, StorageDegradedReason, ReadingPrefs, Simulation} from './adapter'
 import type {DiscoveryItem} from '../entrances/types'
 import type {Entry, Reply, Session} from '../types/archive'
 
-type Diary = Omit<Entry,'photos'|'links'|'paragraphs'>
+type Diary = Omit<Entry,'photos'|'links'|'paragraphs'> & {created_at?:string;source_id?:string}
 type Paragraph = Entry['paragraphs'][number] & {entry_id:string; seq_no:number}
 type Quote = {entry_id:string; quote_id:string; para_id:string; char_start:number; char_end:number; quote_text:string; status:string; weight_override?:number}
-type Print = {photo_id:string; width:number; height:number; url:string; has_inner_margin:number; taken_date_raw:string|null; date_precision:string; caption_raw:string|null}
+type Print = {photo_id:string;orig_source_id?:string; width:number; height:number; url:string; has_inner_margin:number; taken_date_raw:string|null; date_precision:string; caption_raw:string|null}
 type Link = Entry['links'][number] & {entry_id:string|null}
 type Placement = {entry_id:string; photo_id:string; placement:string; anchor_para_id?:string; confirmed_by_user:number; link_id:string}
 type Seed = {
-  entries:Diary[]; paragraphs:Paragraph[]; quotes:Quote[]; ai_responses:Reply[]; entry_ai_links:Link[]
+  sources?:{source_id:string;kind:string;sha256:string}[];entries:Diary[]; paragraphs:Paragraph[]; quotes:Quote[]; ai_responses:(Reply & {response_date?:string})[]; entry_ai_links:Link[]
   photos:Print[]; photo_sets:Omit<Album,'items'>[]; photo_set_items:{set_id:string; photo_id:string; item_order:number}[]
   entry_photo_links:Placement[]; curation_dismissals:{entry_id:string; dismiss_kind:string}[]
 }
 type Batch = {photo_ids:string[];set_id:string|null}
-type State = Seed & {bin:BinItem[]; sequences:Record<string,number>; receipts:Record<string,({id:string;signature?:string}|Batch) & {retired?:boolean}>}
+export type State = Seed & {bin:BinItem[]; sequences:Record<string,number>; receipts:Record<string,({id:string;signature?:string}|Batch|(Batch & {batchResult:Result;signature:string})) & {retired?:boolean}>}
 function required<T>(value:T|undefined):T {
   if(value===undefined) throw Error('记录不存在')
   return value
@@ -46,11 +49,17 @@ async function readPhoto(file:File):Promise<Omit<Print,'photo_id'|'taken_date_ra
   const image=new Image()
   image.src=url
   await image.decode()
-  valid(image.naturalWidth*image.naturalHeight<=40000000)
+  valid(image.naturalWidth*image.naturalHeight<=40000000 && Math.max(image.naturalWidth,image.naturalHeight)<=32768)
   return {url,width:image.naturalWidth,height:image.naturalHeight,has_inner_margin:0}
 }
 
 export class LocalDemoAdapter implements DataAdapter {
+  readonly supportsHeic = false
+  readonly exportKinds=['readable'] as const
+  async exportArchive(kind:'readable'|'backup'){
+    if(kind!=='readable')throw Error('便携版仅支持可读包')
+    return exportReadable(this.volatile.has(this.key)?this.state:this.loadState(this.state))
+  }
   private readonly seed=required(document.getElementById('portable-seed')??undefined)
   private readonly key='la.portable.1.'+this.seed.dataset.version+'.'+location.pathname
   private readonly volatile=new Map<string,StorageDegradedReason>()
@@ -92,7 +101,12 @@ export class LocalDemoAdapter implements DataAdapter {
     for(const key of Object.keys(fallback) as (keyof State)[]){
       if(!saved[key] || typeof saved[key]!=='object' || Array.isArray(saved[key])!==Array.isArray(fallback[key]))return fallback
     }
-    return saved
+    const entries=saved.entries.map(e=>({...e,date_precision:e.date_precision??'exact'}))
+    const bin=saved.bin.map(item=>{
+      const entry=item.kind==='entry' && entries.find(e=>e.entry_id===item.id)
+      return entry?{...item,title:entry.title_raw,entry_date:entry.entry_date,date_precision:entry.date_precision}:item
+    })
+    return {...saved,entries,bin}
   }
   private initial():State {
     return {...JSON.parse(this.seed.textContent!),bin:[],sequences:{},receipts:{}}
@@ -126,14 +140,14 @@ export class LocalDemoAdapter implements DataAdapter {
   private linked(entry:string){return this.state.entry_ai_links.filter(l=>l.entry_id===entry)}
   private members(id:string){return this.state.photo_set_items.filter(m=>m.set_id===id && this.active('photo',m.photo_id)).sort((a,b)=>a.item_order-b.item_order)}
   private confirmed(){return this.state.quotes.filter(q=>q.status==='user_confirmed' && this.active('entry',q.entry_id))}
-  async session():Promise<Session>{return {scope:'fixture',writable:true,session_token:'portable-demo',label:'虚构测试资料'}}
+  async session():Promise<Session>{return {scope:'fixture',writable:true,allow_scope_switch:false,session_token:'portable-demo',label:'虚构测试资料'}}
   async prefs(){return {...this.preferences}}
   async savePrefs(p:ReadingPrefs){
     valid(validReadingPrefs(p))
     this.preferences={...p};this.persist(this.key+'.prefs',p);return this.prefs()
   }
   async entryCount(){return this.diaries().length}
-  async entries(){return this.diaries().sort((a,b)=>a.entry_date.localeCompare(b.entry_date)||a.entry_id.localeCompare(b.entry_id))}
+  async entries(){return this.diaries().sort((a,b)=>Number(!a.entry_date)-Number(!b.entry_date)||a.entry_date.localeCompare(b.entry_date)||a.entry_id.localeCompare(b.entry_id))}
   async entry(id:string):Promise<Entry>{
     const e=required(this.diaries().find(v=>v.entry_id===id))
     const photos=this.state.entry_photo_links.filter(l=>l.entry_id===id && l.confirmed_by_user && this.active('photo',l.photo_id))
@@ -162,9 +176,12 @@ export class LocalDemoAdapter implements DataAdapter {
   async album(id:string){return {...required(this.sets().find(a=>a.set_id===id)),items:this.members(id)}}
   async discovery(){
     const entries=this.diaries()
-    const quotes:DiscoveryItem[]=this.confirmed().map(q=>({kind:'quote',entryId:q.entry_id,quoteId:q.quote_id,
+    const quotes:DiscoveryItem[]=this.confirmed().map(q=>{
+      const entry=required(entries.find(e=>e.entry_id===q.entry_id))
+      return {kind:'quote',entryId:q.entry_id,quoteId:q.quote_id,
       paraId:q.para_id,quoteText:q.quote_text,charEnd:q.char_end,entryCount:entries.length,weightOverride:q.weight_override??1,
-      linked:this.linked(q.entry_id).some(l=>l.link_status==='linked'),entryDate:required(entries.find(e=>e.entry_id===q.entry_id)).entry_date}))
+      linked:this.linked(q.entry_id).some(l=>l.link_status==='linked'),datePrecision:entry.date_precision,entryDate:entry.entry_date}
+    })
     const photos:DiscoveryItem[]=this.prints().flatMap(p=>{
       const sets=this.state.photo_set_items.filter(m=>m.photo_id===p.photo_id && this.active('photo_set',m.set_id)).map(m=>m.set_id)
       return (sets.length?sets:[null]).map(setId=>({kind:'photo' as const,photoId:p.photo_id,setId,width:p.width,height:p.height,
@@ -237,10 +254,23 @@ export class LocalDemoAdapter implements DataAdapter {
     let id:string
     switch(p.kind){
       case 'entry': {
-        valid(typeof p.title_raw==='string' && p.title_raw.trim() && typeof p.entry_date==='string')
+        const title=p.title_raw??''
+        valid(typeof title==='string' && Array.from(title).length<=2000)
+        const precision=p.date_precision===undefined?'exact':p.date_precision
+        const day=p.entry_date??''
+        valid(typeof day==='string')
+        if(precision==='unknown')valid(day==='')
+        else {
+          valid(precision==='year'||precision==='month'||precision==='exact')
+          const pattern=precision==='year'?/^[0-9]{4}$/:precision==='month'?/^[0-9]{4}-[0-9]{2}$/:/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
+          valid(pattern.test(day) && !day.startsWith('0000'))
+          const iso=day+(precision==='year'?'-01-01':precision==='month'?'-01':'')
+          const parsed=new Date(iso+'T00:00:00Z')
+          valid(Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0,10)===iso)
+        }
         valid(Array.isArray(p.paragraphs) && p.paragraphs.every(t=>typeof t==='string') && p.paragraphs.some(t=>t.trim()))
         id=this.allocate(s,'F',s.entries.map(e=>e.entry_id),3)
-        s.entries.push({entry_id:id,title_raw:p.title_raw,entry_date:p.entry_date,backfill_note:String(p.backfill_note||'')})
+        s.entries.push({entry_id:id,created_at:new Date().toISOString(),title_raw:storedEntryTitle(title),entry_date:day,date_precision:precision,backfill_note:String(p.backfill_note||'')})
         p.paragraphs.forEach((text,i)=>s.paragraphs.push({entry_id:id,para_id:id+'-P'+(i+1),seq_no:i+1,text_raw:text}))
         s.entry_ai_links.push({entry_id:id,response_id:null,link_status:'unverified'})
         break
@@ -299,6 +329,100 @@ export class LocalDemoAdapter implements DataAdapter {
     }
     const result={id}
     s.receipts[key]={...result,signature};this.commit(s);return result
+  }
+  private staged?:Awaited<ReturnType<typeof prepare>> & {expires:number}
+  private batchIndex(s:State){
+    const seen=new Map<string,string>(),titles=new Map<string,string>(),ambiguous=new Set<string>()
+    const paragraphs=new Map<string,Paragraph[]>()
+    for(const p of s.paragraphs){
+      if(!paragraphs.has(p.entry_id))paragraphs.set(p.entry_id,[])
+      paragraphs.get(p.entry_id)!.push(p)
+    }
+    const inactive=new Set(s.bin.filter(b=>b.kind==='entry').map(b=>b.id))
+    const active=s.entries.filter(e=>!inactive.has(e.entry_id))
+    for(const e of active.sort((a,b)=>a.entry_id<b.entry_id?-1:a.entry_id>b.entry_id?1:0)){
+      const lines=(paragraphs.get(e.entry_id)??[]).sort((a,b)=>a.seq_no-b.seq_no)
+      const sig=bodyKey(lines.map(p=>p.text_raw))
+      if(seen.has(sig))ambiguous.add(sig)
+      else seen.set(sig,e.entry_id)
+      const title=titleKey(e.title_raw),key=JSON.stringify([e.entry_date,title])
+      if(e.entry_date && title && !titles.has(key))titles.set(key,e.entry_id)
+    }
+    return {seen,titles,ambiguous}
+  }
+  async previewBatch(files:File[]){
+    if(!this.volatile.has(this.key))this.state=this.loadState(this.state)
+    const {seen,titles,ambiguous}=this.batchIndex(this.state)
+    const batch=await prepare(files,seen,titles,readPhoto,this.state.ai_responses,ambiguous)
+    this.staged={...batch,expires:Date.now()+900000}
+    return batch.preview
+  }
+  async commitBatch(payload:Confirmation){
+    const fingerprint=await sha256Hex(new TextEncoder().encode(JSON.stringify(payload)))
+    return this.edit(()=>{
+      const s=structuredClone(this.state),key=payload.idempotency_key
+      valid(typeof key==='string' && key.length && key.length<=200)
+      const prior=s.receipts[key]
+      if(prior){
+        valid(!prior.retired && 'batchResult' in prior && prior.signature===fingerprint)
+        return prior.batchResult
+      }
+      const stage=this.staged
+      const responses=payload.responses??[]
+      valid(new Set(responses.map(r=>r.id)).size===responses.length)
+      const mapped=new Map<string,string>()
+      valid(stage && stage.expires>Date.now() && stage.preview.preview_token===payload.preview_token &&
+        (payload.items.length || responses.length) && new Set(payload.items.map(c=>c.id)).size===payload.items.length)
+      const entry_ids:string[]=[],photo_ids:string[]=[]
+      for(const change of payload.items){
+        const index=Number(change.id),document=stage.documents[index],item=stage.preview.items[index]
+        valid(document && item.id===change.id)
+        const choice={...item,...change}
+        validateChoice(choice)
+        const entry_id=this.allocate(s,'F',s.entries.map(e=>e.entry_id),3),source_id=entry_id+'-source'
+        entry_ids.push(entry_id)
+        mapped.set(choice.id,entry_id)
+        ;(s.sources??=[]).push({source_id,kind:'markdown_import',sha256:fingerprint})
+        s.entries.push({entry_id,source_id,title_raw:storedEntryTitle(choice.title_raw),entry_date:choice.entry_date,date_precision:choice.date_precision,
+          created_at:new Date().toISOString(),backfill_note:choice.backfill_note,written_time_raw:document.written_time_raw})
+        document.paragraphs.forEach((text_raw,i)=>s.paragraphs.push({entry_id,text_raw,para_id:entry_id+'-P'+(i+1),seq_no:i+1}))
+        s.entry_ai_links.push({entry_id,response_id:null,link_status:document.status??'unverified',note:document.note})
+        for(const {image,placement,seq,taken_date_raw,date_precision} of document.images){
+          const photo_id=this.allocate(s,'FP',s.photos.map(p=>p.photo_id),2)
+          photo_ids.push(photo_id)
+          s.photos.push({...image,photo_id,taken_date_raw,date_precision,caption_raw:null})
+          s.entry_photo_links.push({entry_id,photo_id,placement,anchor_para_id:seq?entry_id+'-P'+seq:undefined,confirmed_by_user:1,
+            link_id:this.allocate(s,'FL',s.entry_photo_links.map(l=>l.link_id),2)})
+        }
+      }
+      // Recheck old targets against the state loaded under the edit lock.
+      const current=responses.length?this.batchIndex(s):undefined
+      const response_ids:string[]=[]
+      for(const choice of responses){
+        const i=stage.preview.responses.findIndex(r=>r.id===choice.id),reply=stage.preview.responses[i]
+        const response_date=choice.response_date===undefined?reply?.response_date:choice.response_date
+        valid(reply && typeof response_date==='string' && response_date.length<=200)
+        const response_id=this.allocate(s,'FA',s.ai_responses.map(r=>r.response_id),2),source_id=response_id+'-source'
+        ;(s.sources??=[]).push({source_id,kind:'markdown_import',sha256:fingerprint})
+        s.ai_responses.push({response_id,source_id,title_raw:reply.title_raw,response_date,blocks:stage.replyBlocks[i]})
+        for(const t of reply.targets){
+          if(!t.entry_id || mapped.has(t.id) || !current)continue
+          const sig=bodyKey(stage.documents[Number(t.id)].paragraphs)
+          if(!current.ambiguous.has(sig) && current.seen.get(sig)===t.entry_id)mapped.set(t.id,t.entry_id)
+        }
+        const ids=new Set(reply.targets.map(t=>mapped.get(t.id)).filter((id):id is string=>!!id))
+        for(const entry_id of ids){
+          valid(s.entries.some(e=>e.entry_id===entry_id)&&!s.bin.some(b=>b.kind==='entry'&&b.id===entry_id))
+          s.entry_ai_links=s.entry_ai_links.filter(l=>l.entry_id!==entry_id||l.response_id)
+          s.entry_ai_links.push({entry_id,response_id,link_status:'linked',note:reply.targets.find(t=>mapped.get(t.id)===entry_id)?.note})
+        }
+        if(!ids.size)s.entry_ai_links.push({entry_id:null,response_id,link_status:'orphan_missing_input',note:reply.orphan_note??'导入时未匹配日记'})
+        response_ids.push(response_id)
+      }
+      const result={response_ids,imported_responses:response_ids.length,entry_ids,photo_ids,imported_entries:entry_ids.length,imported_photos:photo_ids.length}
+      s.receipts[key]={batchResult:result,signature:fingerprint,photo_ids,set_id:null}
+      this.commit(s);this.staged=undefined;return result
+    })
   }
   async importPhotos(files:File[],meta:PhotoMetadata){
     valid(files.length>0 && files.length<=12 && files.every(f=>f.size>0 && f.size<=12*1024**2) && files.reduce((n,f)=>n+f.size,0)<=24*1024**2)
@@ -366,7 +490,7 @@ export class LocalDemoAdapter implements DataAdapter {
       if(existing)return {id}
       const item=kind==='entry'?s.entries.find(e=>e.entry_id===id):kind==='photo'?s.photos.find(p=>p.photo_id===id):s.photo_sets.find(a=>a.set_id===id)
       valid(item)
-      s.bin.push({...op.item,deleted_at:new Date().toISOString(),purging:0})
+      s.bin.push({...op.item,...("entry_id" in item?{title:item.title_raw,entry_date:item.entry_date,date_precision:item.date_precision}:{}),deleted_at:new Date().toISOString(),purging:0})
     }else{
       valid(existing && existing.deleted_at===op.item.deleted_at)
       s.bin=s.bin.filter(v=>v!==existing)
@@ -375,7 +499,8 @@ export class LocalDemoAdapter implements DataAdapter {
         if(kind==='entry')for(const q of s.quotes.filter(q=>q.entry_id===id))removed.add(q.quote_id)
         for(const l of s.entry_photo_links)if((kind==='entry'&&l.entry_id===id)||(kind==='photo'&&l.photo_id===id))removed.add(l.link_id)
         for(const receipt of Object.values(s.receipts)){
-          if('id' in receipt?removed.has(receipt.id):receipt.photo_ids.includes(id)||receipt.set_id===id)receipt.retired=true
+          if(('batchResult' in receipt && (receipt.batchResult.entry_ids.includes(id)||receipt.batchResult.response_ids?.includes(id))) ||
+             ('id' in receipt?removed.has(receipt.id):receipt.photo_ids.includes(id)||receipt.set_id===id))receipt.retired=true
         }
         // Reserve the pre-purge floor even when removing a seeded ID before the first import.
         const preserve=(prefix:string,ids:string[],width:number)=>{this.allocate(s,prefix,ids,width);s.sequences[prefix]--}
@@ -397,6 +522,7 @@ export class LocalDemoAdapter implements DataAdapter {
     }
   }
   async resetFixture(){await this.edit(()=>{this.volatile.clear()
+    this.staged=undefined
     this.commit(this.initial())
     this.persist(this.key+'.prefs',this.preferences)
     if(!this.volatile.size)this.publish({degraded:false,writeFailed:false})})}

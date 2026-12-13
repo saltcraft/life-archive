@@ -1,3 +1,4 @@
+import {displayEntryTitle,displayEntryDate} from './core/displayDate'
 import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import type {DataAdapter} from './api/adapter'
 import type {Page} from './core/navigation'
@@ -34,6 +35,7 @@ export function Sheet({title,children}:{title:string; children:ReactNode}) {
 }
 
 function monthOf(date?:string){
+  if(date && /^[0-9]{4}$/.test(date))return date+'年'
   const m=date?.match(/(\d{4})\D+(\d{1,2})/)
   return m?m[1]+'-'+m[2].padStart(2,'0'):'日期未详'
 }
@@ -43,15 +45,16 @@ export function Lookup({collect,api,query,setQuery,month,setMonth,read,readOrpha
   const list=useResource(()=>api.entries(),[])
   const hits=useResource(()=>query?api.search(query):Promise.resolve([]),[query])
   const entries=list.value??[]
-  const months=[...new Set(entries.map(e=>monthOf(e.entry_date)))].sort().reverse()
+  const months=[...new Set(entries.map(e=>monthOf(e.entry_date)))].sort((a,b)=>a==='日期未详'?1:b==='日期未详'?-1:b.replace('年','').localeCompare(a.replace('年','')))
   return <Sheet title="查阅"><div className="work-fields"><label>原文字句<span className="lookup-input"><input autoFocus autoComplete="off" spellCheck={false} type="search" value={query} onChange={e=>setQuery(e.target.value)}/></span></label>
     <PaperSelect label="年月" value={month} change={setMonth} options={[['','全部年月'],...months.map(m=>[m,m] as const)]}/></div>
     {list.error || hits.error}
     {!list.pending && !list.error && !entries.length && !query && !month && <div className="empty-manuscripts"><p>档案里还没有手稿。</p><button onClick={collect}>收下第一篇日记</button></div>}
     {months.filter(m=>!month||month===m).map(m=>{
       const rows=entries.filter(e=>monthOf(e.entry_date)===m && (!query||hits.value?.some(h=>h.entry_id===e.entry_id)))
+        .sort((a,b)=>(m==='日期未详'?0:(b.entry_date??'').localeCompare(a.entry_date??'')) || b.entry_id.localeCompare(a.entry_id))
       return rows.length>0 && <section key={m}><h2>{m}</h2>{rows.map(e=><article className="work-row" key={e.entry_id}>
-        <small>{e.entry_date} · {e.entry_id}</small><button onClick={()=>read(e.entry_id)}>{e.title_raw}</button>
+        <small>{displayEntryDate(e.entry_date,e.date_precision,'日期未详')} · {e.entry_id}</small><button onClick={()=>read(e.entry_id)}>{displayEntryTitle(e.title_raw)}</button>
         {e.written_time_raw && <small>{e.written_time_raw}</small>}{e.backfill_note && <small>补录 · {e.backfill_note}</small>}
         {query && hits.value?.filter(h=>h.entry_id===e.entry_id).map(h=><button className="hit" key={h.para_id} onClick={()=>read(e.entry_id,h.para_id)}>第 {h.seq_no} 段　{h.text_raw}</button>)}
       </article>)}</section>

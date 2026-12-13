@@ -1,3 +1,4 @@
+import {displayEntryTitle,displayEntryDate} from './core/displayDate'
 import {AnimatePresence,motion} from 'framer-motion'
 import {PaperDialog} from './PaperDialog'
 import {enterPaper,exitPaper} from './motion/motionTokens'
@@ -7,7 +8,9 @@ import type {ArchiveItem,ArchiveOperation,BinItem,DataAdapter} from './api/adapt
 import {useResource} from './workspace'
 
 const names={entry:'日记',photo:'照片',photo_set:'照片集'}
-const title=(item:ArchiveItem)=>item.title && item.title!==item.id?item.title+' · '+item.id:item.id
+const title=(item:ArchiveItem)=>item.kind==='entry'
+  ? [displayEntryTitle(item.title),displayEntryDate(item.entry_date,item.date_precision,'日期未详'),item.id].join(' · ')
+  : item.title && item.title!==item.id?item.title+' · '+item.id:item.id
 type Confirmation=({action:'move';item:ArchiveItem}|{action:'purge';item:BinItem}) & {done?:()=>void}
 const Ask=createContext<((request:Confirmation)=>void)|null>(null)
 

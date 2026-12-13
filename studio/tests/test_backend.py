@@ -40,6 +40,16 @@ class FixtureTests(unittest.TestCase):
         self.root = self.work/"live"
         fixture_seed.seed(self.root)
 
+    def test_public_session_and_no_switch(self):
+        from studio.backend import photo_import
+        app = server.Application("fixture", self.root)
+        app.host = "127.0.0.1:21001"
+        session = json.loads(invoke(app, "session")[2])
+        self.assertIs(session["heif_supported"], photo_import.HEIF_AVAILABLE)
+        self.assertFalse(session["allow_scope_switch"])
+        self.assertEqual(invoke(app, "switch", "POST", b"{}", HTTP_ORIGIN="http://"+app.host,
+                                HTTP_X_LA_SESSION_TOKEN=app.token)[0], 404)
+
     def test_reading_preferences_upgrade_and_strict_writes(self):
         path = db.prefs_path(self.root)
         legacy = {"font": 3, "resume": False}

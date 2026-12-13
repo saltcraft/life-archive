@@ -22,3 +22,24 @@ export function displayDate(raw:string) {
   if(!Number.isFinite(date.getTime()) || date.toISOString().slice(0,10)!==iso) return raw
   return year+' · '+month+' · '+day+note
 }
+
+export type DatePrecision='exact'|'month'|'year'|'unknown'
+
+// Match Python str.strip() for whitespace-only titles on both adapters.
+export function storedEntryTitle(raw?:string|null){
+  return raw && /[^\p{White_Space}\u001c-\u001f]/u.test(raw)?raw:''
+}
+
+export function displayEntryTitle(raw?:string|null){
+  return storedEntryTitle(raw)||'无题'
+}
+
+export function displayEntryDate(raw?:string|null,precision:DatePrecision='exact',fallback=''){
+  if(!raw || precision==='unknown')return fallback
+  if(precision==='month')return raw.replace('-', ' · ')
+  return displayDate(raw)
+}
+
+export function entryLabel(entry:{title_raw?:string;entry_date?:string;date_precision?:DatePrecision}){
+  return displayEntryDate(entry.entry_date,entry.date_precision,'日期未详')+' · '+displayEntryTitle(entry.title_raw)
+}

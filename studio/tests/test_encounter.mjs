@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {
   anchorEncounter,clueKey,drawClue,emptyEncounter,encounterPool,findClue,photoKey,stepEncounter,syncEncounter,
 } from '../frontend/src/core/encounter.ts'
-import {displayPhotoDate} from '../frontend/src/core/displayDate.ts'
+import {displayPhotoDate,displayEntryDate,displayEntryTitle,storedEntryTitle} from '../frontend/src/core/displayDate.ts'
 
 function seeded(seed){
   return ()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32}
@@ -96,4 +96,10 @@ for(const raw of ['未知','未注明','日期未详','unknown','2026-02-31','20
 assert.equal(displayPhotoDate('2026-06-02'),'2026 · 06 · 02')
 assert.equal(displayPhotoDate('2026-05'),'2026 · 05')
 assert.equal(displayPhotoDate('2026'),'2026')
+assert.equal(displayEntryDate('2031','year'),'2031')
+assert.equal(displayEntryDate('2031-02','month'),'2031 · 02')
+assert.equal(displayEntryDate('','unknown','日期未详'),'日期未详')
+assert.equal(storedEntryTitle('  '),'')
+assert.equal(storedEntryTitle('无题'),'无题')
+assert.equal(displayEntryTitle(''),'无题')
 console.log(JSON.stringify({independentDraws:10000,entryA:count,weightedQuote:weighted,freshPhotos,statefulPhotos:photoCount,largeSet:groupHit,trail:'PASS',dates:'PASS'}))

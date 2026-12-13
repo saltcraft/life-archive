@@ -15,7 +15,8 @@ def contents(c):
     for kind, (table, key, title) in ITEMS.items():
         pending = "EXISTS(SELECT 1 FROM photo_purges j WHERE j.photo_id=photos.photo_id)" if kind=="photo" else "0"
         original = "EXISTS(SELECT 1 FROM sources s WHERE s.source_id=entries.source_id AND s.kind='diary_docx')" if kind=="entry" else "0"
-        result.extend(db.rows(c, f"""SELECT ? AS kind,{key} AS id,{title} AS title,deleted_at,{pending} AS purging,{original} AS protected_history
+        dates = ",entry_date,date_precision" if kind == "entry" else ""
+        result.extend(db.rows(c, f"""SELECT ? AS kind,{key} AS id,{title} AS title,deleted_at,{pending} AS purging,{original} AS protected_history{dates}
                               FROM {table} WHERE dataset_scope=? AND deleted_at IS NOT NULL""", (kind,c.scope)))
     return sorted(result, key=lambda row:(row["deleted_at"],row["id"]), reverse=True)
 
@@ -30,24 +31,35 @@ def drop_unused_source(c, source):
 def imported_copy(c, root, photo):
     source = c.execute("SELECT * FROM sources WHERE source_id=?", (photo["orig_source_id"],)).fetchone()
     if not source or source["kind"] != "photo_orig":
-        return None
+        return []
     rel = source["rel_path"]
-    match = photo_import.ORIGINAL.fullmatch(rel or "")
-    if (not match or source["dataset_scope"]!=c.scope or source["readonly_flag"]!=1 or
-            match[1]!=source["sha256"] or rel!=photo["derived_rel_path"]):
+    original = photo_import.ORIGINAL.fullmatch(rel or "")
+    if (not original or source["dataset_scope"] != c.scope or source["readonly_flag"] != 1
+            or original[1] != source["sha256"]):
         raise ValueError("unverified import copy")
-    path = db.media_path(root, rel)
-    if path.parent != db.local((db.DATA if root==db.LIVE else root)/"photos_orig"):
-        raise ValueError("copy outside archive")
-    shared = c.execute("""SELECT EXISTS(SELECT 1 FROM photos WHERE photo_id<>? AND (orig_source_id=? OR derived_rel_path=?))
-             OR EXISTS(SELECT 1 FROM sources WHERE source_id<>? AND rel_path=?)
-             OR EXISTS(SELECT 1 FROM entries WHERE source_id=?) OR EXISTS(SELECT 1 FROM ai_responses WHERE source_id=?)""",
-             (photo["photo_id"],source["source_id"],rel,source["source_id"],rel,source["source_id"],source["source_id"])).fetchone()[0]
-    if shared or not path.exists():
-        return None
-    if not path.is_file() or db.digest(path.read_bytes())!=match[1]:
-        raise ValueError("copy fingerprint")
-    return path
+    assets = {rel: original[1]}
+    display = photo["derived_rel_path"]
+    if display != rel:
+        derived = photo_import.DERIVED.fullmatch(display or "")
+        if not derived:
+            raise ValueError("unverified display copy")
+        assets[display] = derived[1]
+    paths = []
+    for asset, fingerprint in assets.items():
+        path = db.media_path(root, asset)
+        if not path.exists():
+            continue
+        if not path.is_file() or db.digest(path.read_bytes()) != fingerprint:
+            raise ValueError("copy fingerprint")
+        shared = c.execute("""SELECT EXISTS(SELECT 1 FROM photos p JOIN sources s ON p.orig_source_id=s.source_id
+                              WHERE p.photo_id<>? AND (p.derived_rel_path=? OR s.rel_path=?))
+                           OR EXISTS(SELECT 1 FROM sources WHERE rel_path=? AND source_id<>?)
+                           OR EXISTS(SELECT 1 FROM entries JOIN sources USING(source_id) WHERE rel_path=?)
+                           OR EXISTS(SELECT 1 FROM ai_responses JOIN sources USING(source_id) WHERE rel_path=?)""",
+                           (photo["photo_id"],asset,asset,asset,source["source_id"],asset,asset)).fetchone()[0]
+        if not shared:
+            paths.append(path)
+    return paths
 
 
 def retire_receipts(c, kind, key):
@@ -62,9 +74,9 @@ def retire_receipts(c, kind, key):
     for job,result in c.execute("SELECT job_id,result_entity_id FROM import_jobs WHERE status='committed'"):
         if result in references:
             expired.append(job)
-        elif kind!="entry" and result and result.startswith("{"):
+        elif result and result.startswith("{"):
             batch = json.loads(result)
-            if (kind=="photo" and key in batch.get("photo_ids",[])) or (kind=="photo_set" and key==batch.get("set_id")):
+            if (kind=="response" and key in batch.get("response_ids",[])) or (kind=="entry" and key in batch.get("entry_ids",[])) or (kind=="photo" and key in batch.get("photo_ids",[])) or (kind=="photo_set" and key==batch.get("set_id")):
                 expired.append(job)
     c.executemany("UPDATE import_jobs SET status='failed',result_entity_id=NULL,updated_at=? WHERE job_id=?",
                   [(db.now(),job) for job in expired])
@@ -77,13 +89,13 @@ def finish_photo(c, root, key, stamp):
                        (key,c.scope,stamp)).fetchone()
         if not photo:
             return
-        path = imported_copy(c,root,photo)
+        paths = imported_copy(c,root,photo)
         retire_receipts(c,"photo",key)
         c.execute("DELETE FROM photo_set_items WHERE photo_id=?", (key,))
         c.execute("DELETE FROM entry_photo_links WHERE photo_id=?", (key,))
         c.execute("DELETE FROM photos WHERE photo_id=?", (key,))
         drop_unused_source(c,photo["orig_source_id"])
-        if path:
+        for path in paths:
             # The durable intent survives a failed commit or interruption after unlink.
             # Concurrent SQLite writers cannot attach the same bytes during this transaction.
             db.local(path).chmod(stat.S_IREAD | stat.S_IWRITE)

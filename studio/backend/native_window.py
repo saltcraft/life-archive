@@ -135,6 +135,7 @@ def run(config):
             return bool(window.native.Invoke(Func[Boolean](lambda: apply_tone(tone))))
 
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = False
+    webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["ALLOW_FILE_URLS"] = False
     window = webview.create_window(TITLE, url, js_api=Caption(), width=1280, height=840,
                                    min_size=(860, 620), frameless=False, resizable=True,
@@ -146,6 +147,9 @@ def run(config):
             event.set_Cancel(True)
 
     def install_navigation_guard(core):
+        # Use WebView2's own download UI. A synchronous WinForms Save As dialog
+        # inside DownloadStarting can stall subsequent WebView2 callbacks.
+        core.DownloadStarting -= window.native.browser.on_download_starting
         core.NavigationStarting += guard
         core.FrameNavigationStarting += guard
 

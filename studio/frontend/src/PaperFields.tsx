@@ -91,9 +91,9 @@ function parseDay(s:string){
   const [y,m,d]=s.split('-').map(Number),date=dayAt(y,m-1,d)
   if(y>0 && dateKey(date)===s)return date
 }
-export function PaperDatePicker({label,name,required=false}:{label:string;name:string;required?:boolean}){
+export function PaperDatePicker({label,name,required=false,initialValue=''}:{label:string;name:string;required?:boolean;initialValue?:string}){
   const popup=usePopup(), id=useId(), today=dateKey(new Date()), input=useRef<HTMLInputElement>(null)
-  const [value,setValue]=useState(''),[cursor,setCursor]=useState(new Date()),[direction,direct]=useState(1)
+  const [value,setValue]=useState(initialValue),[cursor,setCursor]=useState(new Date()),[direction,direct]=useState(1)
   const grid=useRef<HTMLDivElement>(null),reduced=useReducedMotionPreference()
   const year=cursor.getFullYear(),month=cursor.getMonth(),days=dayAt(year,month+1,0).getDate()
   const [yearDraft,setYearDraft]=useState(String(year))
@@ -135,9 +135,9 @@ export function PaperDatePicker({label,name,required=false}:{label:string;name:s
     </div></Popup></div>
 }
 
-export function PaperMonthPicker({label,name,required=false}:{label:string;name:string;required?:boolean}){
+export function PaperMonthPicker({label,name,required=false,initialValue=''}:{label:string;name:string;required?:boolean;initialValue?:string}){
   const popup=usePopup(),id=useId(),today=dateKey(new Date()).slice(0,7)
-  const [value,setValue]=useState(''),[year,setYear]=useState(new Date().getFullYear()),[draft,setDraft]=useState('')
+  const [value,setValue]=useState(initialValue),[year,setYear]=useState(new Date().getFullYear()),[draft,setDraft]=useState('')
   const [direction,setDirection]=useState(1),reduced=useReducedMotionPreference()
   function jump(next:number){
     if(!Number.isInteger(next)||next<1||next>9999){setDraft(String(year));return}

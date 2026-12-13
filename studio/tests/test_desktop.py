@@ -90,6 +90,9 @@ async function run() {
     })
     const button = name => page.getByRole('button', {name, exact:true})
     switch (process.argv[2]) {
+      case 'downloads':
+        await require('./studio/frontend/checks/v13-export.cjs').downloadChecks(page,process.argv[3],'native')
+        break
       case 'cover':
         await page.locator('.stage-spread').waitFor()
         for (let i = 0; i < 40 && !(await page.locator('.quote-spread #stage-open').count()); i++) {
@@ -162,7 +165,7 @@ async function run() {
       }
       case 'paper':
         await button('查阅').click()
-        await page.locator('.work-row>button').first().click()
+        await page.locator('.work-row').filter({has:page.locator('small').filter({hasText:/· F001$/})}).getByRole('button').click()
         await page.locator('#reader h1').waitFor()
         await page.waitForFunction(() => window.testDwmTones.some(t => t.tone === 'paper' && t.applied))
         break
@@ -348,13 +351,18 @@ class DesktopTests(unittest.TestCase):
     def test_real_webview2_window_reuse_and_shutdown(self):
         self.check_window(native=True)
 
-    def check_window(self, native):
+    def check_window(self, native, *, default_profile=False):
         # Insist on real Chrome even if an operator configured another default.
         chrome = desktop.browser_path()
         self.assertTrue(chrome and chrome.name.lower() == "chrome.exe", "Chrome is required for desktop acceptance")
         args = [str(desktop.windowed_python()), "-E", "-B", "-X", "utf8", "-m", "studio.backend.desktop_app",
                 "--scope", "fixture", "--root", str(self.root), "--profile-dir", str(self.profile),
                 "--instance-key", uuid4().hex, "--no-dialog"]
+        if default_profile:
+            self.assertTrue(db.IS_EXTERNAL_DATA)
+            self.profile = desktop.PROFILES / "fixture"
+            self.root = db.DEMO
+            args = args[:args.index("--root")] + ["--no-dialog"]
         env = dict(os.environ, LA_APP_BROWSER="" if native else str(chrome),
                    LA_DESKTOP_ENGINE="webview2" if native else "chrome")
         if native:
@@ -457,6 +465,10 @@ class DesktopTests(unittest.TestCase):
                     self.assertFalse(u.IsZoomed(w.HWND(hwnd)))
                 check_frame(0xEEF3F5)
                 control("stage")
+                download_dir = db.local(self.work/"download-check")
+                download_dir.mkdir()
+                subprocess.run(["node", "-e", WEBVIEW_CHECK, str(debug_port), "downloads", str(download_dir)],
+                               check=True, timeout=55, cwd=db.PROJECT)
                 enter_fullscreen()
                 control("paper")
                 control("fullscreen")
@@ -499,7 +511,8 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(win.minimized(hwnd))
             # A different, absent fixture directory makes a second SQLite open observable.
             duplicate = list(args)
-            duplicate[duplicate.index("--root") + 1] = str(self.work / "unused")
+            if not default_profile:
+                duplicate[duplicate.index("--root") + 1] = str(self.work / "unused")
             before = time.monotonic()
             subprocess.run(duplicate, cwd=db.PROJECT, env=env, check=True, timeout=8)
             reuse_seconds = time.monotonic() - before

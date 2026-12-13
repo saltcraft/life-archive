@@ -1,16 +1,48 @@
 """Local SQLite workspaces and guarded archive paths."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from uuid import uuid4
+import os
 import hashlib
 import json
-import os
 from pathlib import Path
 import sqlite3
 import stat
 
 PROJECT = Path(__file__).resolve().parents[2]
-_configured_data = os.environ.get("LIFE_ARCHIVE_DATA_DIR")
-DATA = Path(_configured_data).expanduser().resolve() if _configured_data else PROJECT / "data"
+DEFAULT_DATA = PROJECT / "data"
+DEFAULT_PERSONAL = DEFAULT_DATA / "personal"
+
+
+def resolve_data_dir():
+    raw = os.environ.get("LIFE_ARCHIVE_DATA_DIR", "").strip()
+    if not raw:
+        return DEFAULT_DATA
+    path = Path(raw).expanduser()
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("absolute data directory required")
+    if os.name == "nt" and (path.drive.startswith(("\\\\?", "\\\\.")) or
+                            any(p.endswith((" ", ".")) or ":" in p or Path(p).is_reserved()
+                                for p in path.parts[1:])):
+        raise ValueError("noncanonical data directory")
+    if path.is_relative_to(DEFAULT_PERSONAL) or DEFAULT_PERSONAL.is_relative_to(path):
+        raise ValueError("overlapping personal directory")
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        if (not stat.S_ISDIR(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("linked or invalid data directory")
+    path = path.resolve()
+    if path.is_relative_to(DEFAULT_PERSONAL) or DEFAULT_PERSONAL.is_relative_to(path):
+        raise ValueError("overlapping personal directory")
+    return path
+
+
+DATA = resolve_data_dir()
+IS_EXTERNAL_DATA = DATA != DEFAULT_DATA
 LIVE = DATA / "fixture"
 DEMO = DATA / "demo" / "fixture"
 PERSONAL = DATA / "personal"
@@ -19,7 +51,7 @@ BASE_TABLES = ("sources", "entries", "paragraphs", "quotes", "ai_responses", "en
           "photos", "photo_sets", "photo_set_items", "entry_photo_links", "curation_dismissals", "import_jobs")
 
 TABLES = (*BASE_TABLES, "entity_sequences", "photo_purges")
-VERSION = 3
+VERSION = 4
 
 
 class ArchiveConnection(sqlite3.Connection):
@@ -51,6 +83,10 @@ def encoded(obj):
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def is_personal_path(path):
+    return path.is_relative_to(PERSONAL) or path.is_relative_to(DEFAULT_PERSONAL)
 
 
 def workspace_scope(root):
@@ -89,8 +125,8 @@ def connect(root=None, *, create=False, scope=None):
         if version == 0 and create:
             con.executescript(SCHEMA.read_text(encoding="utf-8"))
             version = con.execute("PRAGMA user_version").fetchone()[0]
-        if version in (1, 2):
-            migrate(con)
+        if version in (1, 2, 3):
+            migrate(con, path)
         elif version != VERSION:
             raise ValueError("schema version")
         return con
@@ -100,17 +136,46 @@ def connect(root=None, *, create=False, scope=None):
 
 
 @contextmanager
-def transaction(con):
+def transaction(con, *, on_rollback=None):
     con.execute("BEGIN IMMEDIATE")
     try:
         yield
         con.commit()
     except BaseException:
-        con.rollback()
+        try:
+            if on_rollback is not None:
+                on_rollback()
+        finally:
+            con.rollback()
         raise
 
 
-def migrate(con):
+def migration_backup(path, version):
+    folder = local(path.parent / "migration_backups")
+    folder.mkdir(exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = local(folder / f"{path.stem}.v{version}-to-v{VERSION}.{stamp}.{uuid4().hex[:8]}.sqlite")
+    tmp = local(target.with_suffix(".tmp"))
+    with tmp.open("xb"):
+        pass
+    try:
+        # The caller holds BEGIN IMMEDIATE. Backing up the writer itself would
+        # wait on its own write transaction. A separate reader sees the locked snapshot.
+        with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=15)) as reader, closing(sqlite3.connect(tmp)) as copy:
+            reader.backup(copy)
+            if (copy.execute("PRAGMA journal_mode=DELETE").fetchone()[0] != "delete"
+                    or copy.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                    or copy.execute("PRAGMA user_version").fetchone()[0] != version):
+                raise ValueError("migration backup verification")
+        with tmp.open("r+b") as stream:
+            os.fsync(stream.fileno())
+        tmp.replace(target)
+    finally:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            local(str(tmp) + suffix).unlink(missing_ok=True)
+
+
+def migrate(con, path):
     # Rebuild the parent table under a single write lock. Child FK declarations keep
     # their original target; checking them before commit catches a broken migration.
     con.execute("PRAGMA foreign_keys=OFF")
@@ -119,12 +184,21 @@ def migrate(con):
             version = con.execute("PRAGMA user_version").fetchone()[0]
             if version == VERSION:
                 return
+            if version not in (1, 2, 3):
+                raise ValueError("schema version")
+            try:
+                migration_backup(path, version)
+            except Exception as exc:
+                raise RuntimeError("pre-migration backup failed") from exc
             if version == 1:
                 for table in ("entries", "photos", "photo_sets"):
-                    con.execute(f"ALTER TABLE {table} ADD COLUMN deleted_at TEXT")
-                con.execute("CREATE TABLE entity_sequences (kind TEXT PRIMARY KEY NOT NULL, last_number INTEGER NOT NULL)")
-                con.execute("""CREATE TABLE photo_purges (photo_id TEXT PRIMARY KEY NOT NULL
+                    if "deleted_at" not in {row[1] for row in con.execute(f"PRAGMA table_info({table})")}:
+                        con.execute(f"ALTER TABLE {table} ADD COLUMN deleted_at TEXT")
+                con.execute("CREATE TABLE IF NOT EXISTS entity_sequences (kind TEXT PRIMARY KEY NOT NULL, last_number INTEGER NOT NULL)")
+                con.execute("""CREATE TABLE IF NOT EXISTS photo_purges (photo_id TEXT PRIMARY KEY NOT NULL
                                REFERENCES photos(photo_id) ON DELETE CASCADE, deleted_at TEXT NOT NULL)""")
+            if "date_precision" not in {row[1] for row in con.execute("PRAGMA table_info(entries)")}:
+                con.execute("ALTER TABLE entries ADD COLUMN date_precision TEXT NOT NULL DEFAULT 'exact' CHECK(date_precision IN ('exact','month','year','unknown'))")
             schema = SCHEMA.read_text(encoding="utf-8")
             definition = schema.split("CREATE TABLE IF NOT EXISTS sources (", 1)[1].split(");", 1)[0]
             con.execute("CREATE TABLE new_sources (" + definition + ")")
@@ -133,6 +207,8 @@ def migrate(con):
             con.execute("ALTER TABLE new_sources RENAME TO sources")
             if con.execute("PRAGMA foreign_key_check").fetchone():
                 raise ValueError("migration foreign keys")
+            if [row[0] for row in con.execute("PRAGMA integrity_check")] != ["ok"]:
+                raise ValueError("migration integrity")
             con.execute(f"PRAGMA user_version={VERSION}")
     finally:
         con.execute("PRAGMA foreign_keys=ON")
@@ -157,11 +233,20 @@ def search(con, phrase):
                 WHERE deleted_at IS NULL AND instr(text_raw,?)>0 ORDER BY entry_id,seq_no""", (phrase,)) if phrase else []
 
 def media_path(root, rel):
-    """Preserve the original shared media location of the legacy fixture."""
-    area = DATA if root == LIVE and rel.startswith("photos_orig/") else root
-    return local(area / rel)
+    path = local(root / rel)
+    # v1.2's internal fixture could reference existing shared originals.
+    # All new copies and restores stay in their own workspace.
+    if root == LIVE and rel.startswith("photos_orig/") and not path.exists():
+        legacy = local(DATA / rel)
+        if legacy.is_file():
+            return legacy
+    return path
 
 
 def prefs_path(root):
-    area = root if workspace_scope(root) == "personal" else DATA if root == LIVE else root.parent
+    if root == LIVE:
+        legacy = local(DATA / "prefs.json")
+        if legacy.is_file() and not local(root / "prefs.json").exists():
+            return legacy
+    area = root.parent if root == DEMO else root
     return local(area / "prefs.json")

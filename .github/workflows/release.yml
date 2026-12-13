@@ -6,13 +6,22 @@ on:
       - 'v*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
   package-and-release:
+    needs: verify
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require a tag on public main
+        run: git merge-base --is-ancestor HEAD origin/main
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -28,23 +37,9 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match package.json version v${PKG_VERSION}"
             exit 1
           fi
-      - name: Test backend
-        run: |
-          python -m pip install -r studio/backend/requirements.txt
-          python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
-      - name: Build precompiled frontend and portable demo
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          npm --prefix studio/frontend ci
-          node studio/tests/test_encounter.mjs
-          npm --prefix studio/frontend run build
-          LA_PYTHON=python3 npm --prefix studio/frontend run build:portable-demo -- --out "portable_demo/life-archive-demo-${TAG}.html"
-      - name: Run portable demo browser regression
-        run: |
-          mkdir -p /tmp/la-playwright
-          npm --prefix /tmp/la-playwright install --no-save playwright
-          /tmp/la-playwright/node_modules/.bin/playwright install --with-deps chromium
-          LA_PLAYWRIGHT=/tmp/la-playwright/node_modules/playwright node studio/tests/portable_checks.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-frontend
       - name: Assemble prebuilt local archive zip and checksums
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -59,7 +54,20 @@ jobs:
           (cd "$STAGING" && zip -rq "$OUT_DIR/life-archive-${TAG}-prebuilt.zip" "life-archive-${TAG}")
           cp "portable_demo/life-archive-demo-${TAG}.html" "$OUT_DIR/"
           (cd "$OUT_DIR" && sha256sum "life-archive-${TAG}-prebuilt.zip" "life-archive-demo-${TAG}.html" > SHA256SUMS.txt)
-          cat "$OUT_DIR/SHA256SUMS.txt"
+          (cd "$OUT_DIR" && sha256sum --check SHA256SUMS.txt)
+          python - "$OUT_DIR/life-archive-${TAG}-prebuilt.zip" <<'PY'
+          from pathlib import Path
+          import subprocess, sys, zipfile, os
+          root = "life-archive-" + os.environ["GITHUB_REF_NAME"] + "/"
+          expected = set(subprocess.check_output(["git","ls-tree","-r","--name-only","HEAD"]).decode().splitlines())
+          expected.update(p.as_posix() for p in Path("studio/frontend/dist").rglob("*") if p.is_file())
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = [n for n in z.namelist() if not n.endswith("/")]
+              assert sorted(names) == sorted(root+n for n in expected)
+              assert z.testzip() is None
+              for name in expected:
+                  assert z.read(root+name) == Path(name).read_bytes()
+          PY
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,7 +82,9 @@ jobs:
           changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
           heading = re.escape(sys.argv[1])
           section = re.search(rf"^## \[{heading}\](?:[ \t]+[^\n]*)?\n.*?(?=^## |\Z)", changelog, re.M | re.S)
-          notes = section[0].rstrip() if section else changelog.rstrip()
+          if not section:
+              raise SystemExit("Missing changelog section for release")
+          notes = section[0].rstrip()
           Path("/tmp/release-notes.md").write_text(notes + "\n", encoding="utf-8")
           PY
           gh release create "$TAG" \

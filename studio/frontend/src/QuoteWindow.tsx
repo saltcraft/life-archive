@@ -1,3 +1,4 @@
+import {entryLabel} from './core/displayDate'
 import {memo,useCallback,useEffect,useMemo,useRef,useState} from 'react'
 import {AnimatePresence,motion} from 'framer-motion'
 import type {DiscoveryItem} from './entrances/types'
@@ -115,9 +116,9 @@ export function QuoteWindow({entry,items,para,activate,confirm,remove,prevEntry,
     window.addEventListener('keydown',key,true);return ()=>window.removeEventListener('keydown',key,true)
   },[slice,cross,confirm])
   return <section className="quote-window" aria-label="在原文中划选"><div className="para-bar" ref={bar} data-current={para}>
-    <button type="button" disabled={!prevEntry} title={prevEntry && prevEntry.entry_date+' · '+(prevEntry.title_raw??prevEntry.entry_id)} onClick={()=>prevEntry && switchEntry(prevEntry.entry_id)}>‹ 上一篇</button>
+    <button type="button" disabled={!prevEntry} title={prevEntry && entryLabel(prevEntry)} onClick={()=>prevEntry && switchEntry(prevEntry.entry_id)}>‹ 上一篇</button>
     <PaperSelect label="段号快跳" options={options} value={para} display={'第 '+(index+1)+' / 共 '+rows.length+' 段'} change={id=>jump(rows.findIndex(p=>p.para_id===id))}/>
-    <button type="button" disabled={!nextEntry} title={nextEntry && nextEntry.entry_date+' · '+(nextEntry.title_raw??nextEntry.entry_id)} onClick={()=>nextEntry && switchEntry(nextEntry.entry_id)}>下一篇 ›</button></div>
+    <button type="button" disabled={!nextEntry} title={nextEntry && entryLabel(nextEntry)} onClick={()=>nextEntry && switchEntry(nextEntry.entry_id)}>下一篇 ›</button></div>
     <div ref={view} className="quote-scroll" tabIndex={0} role="region" aria-label="日记全文划选" onPointerDown={e=>{
       setPicked([]);const id=(e.target as Element).closest<HTMLElement>('[data-line]')?.dataset.line;if(id)activate(id)
     }} onClick={e=>{
