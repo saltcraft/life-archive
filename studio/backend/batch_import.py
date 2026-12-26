@@ -541,7 +541,7 @@ def cleanup(folder, *, startup=False):
     folder = db.local(folder)
     with _guard:
         stale = [token for (path, token), stage in _previews.items() if path == folder
-                 and (startup or time.monotonic() - stage["created"] >= TTL)]
+                 and (startup or time.monotonic() >= stage["created"] + TTL)]
     for token in stale:
         cancel(folder, token)
     if startup:
@@ -637,7 +637,7 @@ def commit_batch(c,root,staging_root,token,payload):
             return json.loads(prior[1])
         with _guard:
             saved = _previews.get((folder, token))
-        if not saved or time.monotonic() - saved["created"] >= TTL:
+        if not saved or time.monotonic() >= saved["created"] + TTL:
             raise BatchError(410, "preview_expired", "预览已过期，请重新校验原批次")
         rows={r["id"]:r for r in saved["items"]}
         replies={r["id"]:r for r in saved["responses"]}

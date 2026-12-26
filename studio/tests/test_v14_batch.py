@@ -101,7 +101,8 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(before, list(self.c.iterdump()))
 
     def test_preview_clock_and_cancel(self):
-        now = time.monotonic()
+        # IEEE-754 boundary where (now + 900) - now rounds down below 900.
+        now = 227.56014387059315
         def job():
             p = self.preview([("a.txt", b"fiction")])
             return dict(preview_token=p["preview_token"], items=[dict(id="0")], idempotency_key=p["preview_token"])
