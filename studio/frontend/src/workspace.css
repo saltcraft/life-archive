@@ -3,7 +3,7 @@
 .work-sheet,.photo-view{position:fixed;inset:var(--header-height) 0 0;background:#f5f3ee;overflow:auto;color:#263b31}
 .work-sheet{scrollbar-gutter:stable;overflow-anchor:none}
 .work-column{max-width:850px;margin:auto;padding:clamp(28px,5vw,68px) clamp(18px,5vw,60px) 80px}
-.work-column h1{font:normal clamp(32px,4vw,48px)/1.2 SimSun,serif;margin:0 0 30px}
+.work-column>h1{font:normal clamp(32px,4vw,48px)/1.2 SimSun,serif;margin:0 0 30px}
 .work-column h2,.command-panel h2{font:normal 22px/1.6 SimSun,serif;margin:24px 0 10px}
 .work-column small{color:#626c62;font-size:12px}
 .work-fields,.work-tabs,.viewer-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
@@ -36,7 +36,7 @@
 .source-detail img{max-width:100%;height:auto}
 @keyframes desk-arrival{from{opacity:.12;transform:translateY(7px)}to{opacity:1;transform:none}}
 .lookup-input{display:block;position:relative}.lookup-input input{border:1px solid #b8c2b4;border-radius:5px;transition:border-color .16s var(--ease-paper)}
-.lookup-input input:focus,.lookup-input input:focus-visible{border-color:#6b8875;outline-offset:2px}
+.studio .date-line:focus-within{border-color:#6b8875}
 .storage-warning{pointer-events:none;position:fixed;z-index:5;top:70px;right:12px;max-width:min(30em,calc(100vw - 24px));margin:0;padding:8px 12px;background:#fbf3e3;color:#684b25;border:1px solid #c5aa81;border-radius:5px;font-size:12px}
 .save-toast[data-tone=warn] .toast-check{background:#8d632c;color:white}
 .settings-panel{background:rgb(246 244 235 / 93%);backdrop-filter:blur(9px);max-height:calc(100dvh - 42px);overflow:auto;border:1px solid #b7c0ad;border-radius:12px;box-shadow:0 16px 62px #253c292b}
@@ -69,7 +69,9 @@ dialog .save-toast{max-width:calc(100% - 24px);bottom:16px}
 .curation-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:clamp(5px,1.8vw,12px)}
 .curation-actions button{position:relative;isolation:isolate;white-space:nowrap;line-height:1.6;padding:5px clamp(9px,2.5vw,15px)}
 .curation-actions button[aria-pressed=true]{background:transparent;color:#fff}
-.reminder-filters{display:flex;flex-wrap:wrap;align-items:start;gap:10px 30px;margin:21px 0 19px}
+.reminder-aside{margin-top:20px;border-top:1px solid #dedbd0;padding-top:12px}
+.work-form .reminder-aside .disclosure{border:0;background:transparent;padding:5px 0;color:#536552;font-size:14px}
+.field-error{font-size:13px;color:#7d5824;line-height:1.6;margin:4px 0 10px}
 .pill-field{min-width:0;border:0;padding:0;margin:0}.pill-field legend{font-size:12px;color:#65705f;margin-bottom:6px}
 .filter-pills{display:inline-flex;max-width:100%;align-items:stretch;border:1px solid #c2c9b9;border-radius:20px;padding:2px;background:#f2f1e8}
 .work-sheet .filter-pills label{position:relative;isolation:isolate;display:flex;margin:0;cursor:pointer}
@@ -92,8 +94,21 @@ dialog .save-toast{max-width:calc(100% - 24px);bottom:16px}
 .archive-confirm{max-width:min(25rem,90vw);border:1px solid #b7c0ad;border-radius:10px;background:#f6f4ed;color:#324936;padding:22px}
 .archive-confirm::backdrop{background:rgb(39 53 42 / 18%)}
 .archive-confirm h2{font:20px/1.6 "STZhongsong","STSong",serif}.archive-confirm p{font-size:13px;line-height:1.7;margin:10px 0;overflow-wrap:anywhere}
+.archive-choices .continue-editing{background:#284d39;color:#fff;border-color:#284d39}
 .archive-choices{justify-content:flex-end;margin-top:18px}.archive-choices button{border:1px solid #b6c3b2;border-radius:18px;padding:5px 13px}
 .batch-import .batch-check{display:flex;align-items:baseline;gap:8px}
 .batch-excerpt{font-size:13px;line-height:1.7;color:#536552}
 
 .heic-preview { display: inline-grid; place-items: center; min-width: 4rem; min-height: 3rem; background: #f4ead7; color: #624d34; border-radius: 4px; }
+
+.intake-tabs{display:flex;gap:28px;margin:22px 0 16px;border-bottom:1px solid #dedbd0}
+.work-form .intake-tabs button{padding:6px 0 9px;border:0;border-bottom:1px solid transparent;border-radius:0;background:transparent;color:#6d7167;font:15px/1.6 "Microsoft YaHei UI",sans-serif;margin-bottom:-1px}
+.work-form .intake-tabs button[aria-selected=true]{color:#284d39;border-bottom-color:currentColor}
+.studio[data-input=keyboard] .work-form .intake-tabs button:focus-visible{outline:none;box-shadow:inset 0 -1px currentColor}
+.response-intake{margin:24px 0 10px;padding:10px 0;border-block:1px solid #dedbd0}
+.work-form .response-intake .disclosure{border:0;padding:5px 0;font:20px/1.6 SimSun,serif}
+.intake-notice{font:13px/1.8 "Microsoft YaHei UI",sans-serif;color:#586a5b;margin:20px 0 12px}
+.draft-preview{color:var(--ink);font-size:19px;line-height:1.8;background:var(--reading);overflow-wrap:anywhere}
+.draft-preview .reading-sheet{padding:36px 0}
+.batch-import [data-conflict=true]{border-inline-start:2px solid #976638;padding-inline-start:12px;background:#f8f2e6}
+@media(prefers-reduced-motion:reduce){.work-form .intake-tabs button,.response-intake .fold-chevron{transition:none}}

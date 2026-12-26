@@ -6,7 +6,7 @@ import type {Page} from './core/navigation'
 import {PaperSelect} from './PaperFields'
 import {AnimatePresence,motion,useIsPresent} from 'framer-motion'
 import {enterPaper,exitPaper,paperCurve} from './motion/motionTokens'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 
 export function RouteLayer({children}:{children:ReactNode}){
   const present=useIsPresent(),reduced=useReducedMotionPreference()

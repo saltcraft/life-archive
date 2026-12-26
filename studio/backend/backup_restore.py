@@ -274,8 +274,19 @@ def restore(bundle, dest, *, scope=None):
 
 @contextmanager
 def running(root):
+    from . import workspace
+    scope = db.workspace_scope(root)
+    if db.is_personal_path(root):
+        raise ValueError("rehearse on a restored copy")
+    with workspace.own(root, scope) as lease, rehearsal(root, scope, lease) as request:
+        yield request
+
+
+@contextmanager
+def rehearsal(root, scope, lease):
     from .server import Application, listener
-    app = Application(db.workspace_scope(root), root)
+    app = Application(scope, root)
+    app.startup_housekeeping(lease)
     service = listener(app)
     thread = Thread(target=service.run,daemon=True)
     thread.start()
@@ -357,12 +368,18 @@ def main():
     parser.add_argument("--root",type=Path)
     parser.add_argument("--scope", choices=("personal", "fixture"))
     args = parser.parse_args()
+    from . import workspace
+    context = db.freeze(workspace.resolve())
     if args.operation=="export_backup":
-        root = args.root or (db.DEMO if args.scope == "fixture" else db.PERSONAL)
-        if args.scope and db.workspace_scope(root) != args.scope:
+        root = db.local(args.root or (db.DEMO if args.scope == "fixture" else db.PERSONAL))
+        scope = db.workspace_scope(root)
+        if args.scope and scope != args.scope:
             parser.error("--scope does not match the source workspace")
         exporter = export_backup_zip if args.bundle.suffix.lower()==".zip" else export_backup
-        exporter(root,args.bundle)
+        with workspace.own(root, scope):
+            if root == db.PERSONAL:
+                context.verify()
+            exporter(root,args.bundle)
     else:
         if args.root is None:
             parser.error("--root must name a new or empty rehearsal directory")

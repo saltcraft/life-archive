@@ -8,44 +8,52 @@ import json
 from pathlib import Path
 import sqlite3
 import stat
+import time
 
 PROJECT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA = PROJECT / "data"
 DEFAULT_PERSONAL = DEFAULT_DATA / "personal"
 
 
+_context = None
+
+
 def resolve_data_dir():
-    raw = os.environ.get("LIFE_ARCHIVE_DATA_DIR", "").strip()
-    if not raw:
-        return DEFAULT_DATA
-    path = Path(raw).expanduser()
-    if not path.is_absolute() or ".." in path.parts:
-        raise ValueError("absolute data directory required")
-    if os.name == "nt" and (path.drive.startswith(("\\\\?", "\\\\.")) or
-                            any(p.endswith((" ", ".")) or ":" in p or Path(p).is_reserved()
-                                for p in path.parts[1:])):
-        raise ValueError("noncanonical data directory")
-    if path.is_relative_to(DEFAULT_PERSONAL) or DEFAULT_PERSONAL.is_relative_to(path):
-        raise ValueError("overlapping personal directory")
-    for part in (*reversed(path.parents), path):
-        try:
-            info = part.lstat()
-        except FileNotFoundError:
-            continue
-        if (not stat.S_ISDIR(info.st_mode) or
-                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-            raise ValueError("linked or invalid data directory")
-    path = path.resolve()
-    if path.is_relative_to(DEFAULT_PERSONAL) or DEFAULT_PERSONAL.is_relative_to(path):
-        raise ValueError("overlapping personal directory")
-    return path
+    from .workspace import resolve
+    return resolve().data
 
 
-DATA = resolve_data_dir()
-IS_EXTERNAL_DATA = DATA != DEFAULT_DATA
-LIVE = DATA / "fixture"
-DEMO = DATA / "demo" / "fixture"
-PERSONAL = DATA / "personal"
+def freeze(context):
+    """Publish legacy path attributes once, only after startup intent is known."""
+    global _context, DATA, IS_EXTERNAL_DATA, LIVE, DEMO, PERSONAL
+    if _context is not None:
+        if _context.data != context.data:
+            raise ValueError("workspace already frozen")
+        return _context
+    DATA = context.data
+    IS_EXTERNAL_DATA = DATA != DEFAULT_DATA
+    LIVE = DATA / "fixture"
+    DEMO = DATA / "demo" / "fixture"
+    PERSONAL = DATA / "personal"
+    _context = context
+    return context
+
+
+def context():
+    if _context is None:
+        # Library callers (including fixture builders) never open a host config.
+        from .workspace import resolve
+        freeze(resolve(isolated=True))
+    return _context
+
+
+def __getattr__(name):
+    if name in {"DATA", "IS_EXTERNAL_DATA", "LIVE", "DEMO", "PERSONAL"}:
+        context()
+        return globals()[name]
+    raise AttributeError(name)
+
+
 SCHEMA = Path(__file__).with_name("schema.sql")
 BASE_TABLES = ("sources", "entries", "paragraphs", "quotes", "ai_responses", "entry_ai_links",
           "photos", "photo_sets", "photo_set_items", "entry_photo_links", "curation_dismissals", "import_jobs")
@@ -59,15 +67,26 @@ class ArchiveConnection(sqlite3.Connection):
 
 
 def local(path):
+    context()
     path = Path(path).absolute()
     if not path.is_relative_to(DATA) or ".." in path.parts:
         raise ValueError("storage boundary")
     for part in (*reversed(path.parents), path):
         try:
             info = part.lstat()
+            # On Windows the last SQLite connection may still be deleting
+            # its sidecars. Retry zero-link regular files briefly, never links.
+            if os.name == "nt" and part == path and part.name.endswith(
+                    (".sqlite-wal", ".sqlite-shm", ".sqlite-journal")):
+                for delay in (0.001, 0.004, 0.016):
+                    if (info.st_nlink != 0 or not stat.S_ISREG(info.st_mode)
+                            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        break
+                    time.sleep(delay)
+                    info = part.lstat()
         except FileNotFoundError:
             continue
-        if (part.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        if (stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)):
             raise ValueError("linked storage")
     return path
@@ -86,6 +105,7 @@ def now():
 
 
 def is_personal_path(path):
+    context()
     return path.is_relative_to(PERSONAL) or path.is_relative_to(DEFAULT_PERSONAL)
 
 
@@ -103,6 +123,7 @@ def workspace_scope(root):
 
 
 def connect(root=None, *, create=False, scope=None):
+    context()
     root = local(LIVE if root is None else root)
     actual = workspace_scope(root)
     if scope is None:
@@ -113,6 +134,8 @@ def connect(root=None, *, create=False, scope=None):
     path = local(root / (scope + ".sqlite"))
     for suffix in ("-wal", "-shm", "-journal"):
         local(str(path) + suffix)
+    if root == PERSONAL and IS_EXTERNAL_DATA and create:
+        raise ValueError("use init-archive")
     if create:
         root.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path.as_uri() + ("?mode=rwc" if create else "?mode=rw"), uri=True,
@@ -125,6 +148,8 @@ def connect(root=None, *, create=False, scope=None):
         if version == 0 and create:
             con.executescript(SCHEMA.read_text(encoding="utf-8"))
             version = con.execute("PRAGMA user_version").fetchone()[0]
+        if root == PERSONAL and IS_EXTERNAL_DATA and version != VERSION:
+            raise ValueError("external archive version")
         if version in (1, 2, 3):
             migrate(con, path)
         elif version != VERSION:
@@ -244,6 +269,7 @@ def media_path(root, rel):
 
 
 def prefs_path(root):
+    context()
     if root == LIVE:
         legacy = local(DATA / "prefs.json")
         if legacy.is_file() and not local(root / "prefs.json").exists():

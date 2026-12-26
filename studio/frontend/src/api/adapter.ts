@@ -38,6 +38,7 @@ import type {Confirmation, Preview, Result} from '../core/batchImport'
 export interface DataAdapter {
   readonly supportsHeic?: boolean
   previewBatch(files:File[]):Promise<Preview>
+  cancelBatch(token:string):Promise<void>
   commitBatch(payload:Confirmation):Promise<Result>
   readonly exportKinds:readonly ExportKind[]
   exportArchive(kind:ExportKind):Promise<ExportReceipt>

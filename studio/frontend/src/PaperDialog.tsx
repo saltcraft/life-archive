@@ -1,5 +1,5 @@
 import {useId,useLayoutEffect,useRef,type ReactNode,type RefObject} from 'react'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 import {exitCurve,paperCurve} from './motion/motionTokens'
 
 export function PaperDialog({open,onDismiss,onClosed,busy=false,className,title,children,dialogRef}:{

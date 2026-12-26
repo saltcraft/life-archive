@@ -157,7 +157,10 @@ jobs:
           node studio/frontend/checks/v13-entry.cjs
       - run: node studio/frontend/checks/v13-export.cjs
       - if: runner.os == 'Linux'
-        run: node studio/frontend/checks/v13-batch-import.cjs
+        run: |
+          node studio/frontend/checks/v13-batch-import.cjs
+          node studio/frontend/checks/v14-quotes.cjs
+          node studio/frontend/checks/v14-intake.cjs
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux' && matrix.codec == 'base'
         with:

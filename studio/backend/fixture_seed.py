@@ -101,7 +101,8 @@ def picture(i,w,h,margin):
 </svg></svg>'''.encode()
 
 
-def seed(root=db.LIVE):
+def seed(root=None):
+    root = db.LIVE if root is None else root
     if db.local(root).is_relative_to(db.PERSONAL):
         raise ValueError("fixture workspace required")
     with closing(db.connect(root,create=True,scope="fixture")) as c, db.transaction(c):

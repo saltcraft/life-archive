@@ -2,15 +2,22 @@ import * as notion from './notionImport'
 import type {Block,Reply} from '../types/archive'
 import {newId} from './newId'
 import type {DatePrecision} from './displayDate'
-import {markdown} from './exportReadable'
+import {markdown,sha256Hex,sha256Sync} from './exportReadable'
 
 export type Choice={id:string;title_raw:string;entry_date:string;date_precision:DatePrecision;backfill_note:string}
-export type Item=Choice & {stripped_properties:string[];path:string;paragraph_count:number;photo_count:number;excerpt:string;warnings:string[];duplicate_of:string|null;duplicate_reason:"body"|"title_date"|null;selected_default:boolean}
+export type Item=Choice & Material & {stripped_properties:string[];path:string;paragraph_count:number;photo_count:number;excerpt:string;warnings:string[];duplicate_of:string|null;duplicate_reason:"body"|"title_date"|null;selected_default:boolean}
 export type ReplyChoice={id:string;response_date:string}
-export type ReplyItem=ReplyChoice & {path:string;title_raw:string;block_count:number;stripped_properties:string[];selected_default:boolean;duplicate_of:string|null;targets:{id:string;title_raw:string;entry_id:string|null;note?:string}[];orphan_note?:string}
+export type ReplyItem=ReplyChoice & Material & {path:string;title_raw:string;block_count:number;stripped_properties:string[];selected_default:boolean;duplicate_of:string|null;targets:{id:string;title_raw:string;entry_id:string|null;note?:string}[];orphan_note?:string}
 export type Preview={preview_token:string;responses:ReplyItem[];items:Item[];skipped:{path:string;reason:string}[];summary:{entries:number;duplicates:number}}
 type Change<T>={id:string}&Partial<T>
-export type Confirmation={preview_token:string;idempotency_key:string;items:Change<Choice>[];responses?:Change<ReplyChoice>[]}
+type Material={identity:string;match_ids:string[]}
+export type Conflict={id:string;target_ids:string[];links:{id:string;target_ids:string[]}[]}
+export class BatchError extends Error{
+  constructor(readonly status:number,readonly code:string,message:string,readonly conflicts:Conflict[]=[],readonly conflict_token?:string){
+    super(message)
+  }
+}
+export type Confirmation={conflict_token?:string;preview_token:string;idempotency_key:string;items:Change<Choice>[];responses?:Change<ReplyChoice>[]}
 export type Result={response_ids:string[];imported_responses:number;entry_ids:string[];photo_ids:string[];imported_entries:number;imported_photos:number}
 type Picture={url:string;width:number;height:number;has_inner_margin:number}
 type Anchor={image:Picture;placement:string;seq:number;taken_date_raw:string|null;date_precision:DatePrecision}
@@ -29,14 +36,14 @@ function directory(path:string){return path.slice(0,path.lastIndexOf('/')+1)}
 async function expand(files:File[]){
   check(files.length && files.length<=500,'每批最多 500 个文件')
   check(files.reduce((n,f)=>n+f.size,0)<=64*1024**2,'便携版单批上传上限为 64 MiB')
-  const output=new Map<string,Blob>()
+  const output=new Map<string,Blob>(),chains=new Map<string,string[]>()
   let count=0,total=0
-  async function visit(path:string,blob:Blob,depth:number){
+  async function visit(path:string,blob:Blob,chain:string[]){
     safe(path)
     if(!path.toLowerCase().endsWith('.zip')){
-      check(!output.has(path));output.set(path,blob);return
+      check(!output.has(path));output.set(path,blob);chains.set(path,chain);return
     }
-    check(depth<2,'压缩包嵌套过深')
+    check(chain.length<=2,'压缩包嵌套过深')
     const bytes=new Uint8Array(await blob.arrayBuffer()),view=new DataView(bytes.buffer)
     const u16=(n:number)=>view.getUint16(n,true),u32=(n:number)=>view.getUint32(n,true)
     let end=bytes.length-22
@@ -69,14 +76,15 @@ async function expand(files:File[]){
         for(const byte of value)checksum=(checksum>>>8)^crcTable[(checksum^byte)&255]
       }
       check(used===size && (~checksum>>>0)===crc)
-      await visit(directory(path)+name,new Blob([result]),depth+1)
+      await visit(directory(path)+name,new Blob([result]),[...chain,name])
     }
   }
   for(const f of files){
     if(!f.name.toLowerCase().endsWith('.zip')){count++;total+=f.size}
-    await visit(f.webkitRelativePath||f.name,f,0)
+    const path=f.webkitRelativePath||f.name
+    await visit(path,f,[path])
   }
-  check(count<=500 && total<=limit);return output
+  check(count<=500 && total<=limit);return {output,chains}
 }
 import {crcTable} from './zip'
 
@@ -130,14 +138,16 @@ function scalar(text:string){
   if(raw==='~')return null
   try{return JSON.parse(raw)}catch{return raw}
 }
-function blockSignature(blocks:Block[]){
+export function canonical(blocks:unknown){
   // Match db.encoded: preserve every block field and array order, ignoring object key order.
   return JSON.stringify(blocks,(_,value)=>value && typeof value==='object' && !Array.isArray(value)
     ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value)
 }
-export async function prepare(files:File[],seen:Map<string,string>,titles:Map<string,string>,readPhoto:(f:File)=>Promise<Picture>,existing:(Reply & {response_date?:string})[]=[],ambiguous=new Set<string>()){
+export async function prepare(files:File[],seen:Map<string,string>,titles:Map<string,string>,readPhoto:(f:File)=>Promise<Picture>,existing:(Reply & {response_date?:string})[],entryHits:Map<string,string[]>){
   let all:Map<string,Blob>
-  try{all=await expand(files)}catch(error){
+  let chains:Map<string,string[]>
+  const pictures=new Map<string,string[]>()
+  try{({output:all,chains}=await expand(files))}catch(error){
     if(error instanceof Error && /^[\u4e00-\u9fff]/.test(error.message))throw error
     throw Error('压缩包格式无效或内容损坏')
   }
@@ -179,10 +189,10 @@ export async function prepare(files:File[],seen:Map<string,string>,titles:Map<st
       }
       if(!titles.has(key))titles.set(key,'batch')
     }
-    if(ambiguous.has(sig))warnings.push('库内多篇正文相同，存在歧义，未自动关联旧篇。勾选本篇可关联新篇')
+    if((entryHits.get(sig)?.length??0)>1)warnings.push('库内多篇正文相同，存在歧义，未自动关联旧篇。勾选本篇可关联新篇')
     else if(reason==='body' && dup && dup!=='batch')uniqueTargets.set(String(items.length),dup)
     if(!seen.has(sig))seen.set(sig,'batch')
-    items.push({stripped_properties:Object.keys(meta._props??{}),path,id:String(items.length),title_raw:title,entry_date:d?.day??'',date_precision:d?.precision??'unknown',backfill_note:String(meta.backfill_note??''),
+    items.push({identity:'',match_ids:entryHits.get(sig)??[],stripped_properties:Object.keys(meta._props??{}),path,id:String(items.length),title_raw:title,entry_date:d?.day??'',date_precision:d?.precision??'unknown',backfill_note:String(meta.backfill_note??''),
       paragraph_count:lines.length,photo_count:images.length,excerpt:lines.join('\n').slice(0,80),warnings,duplicate_of:dup,duplicate_reason:reason,selected_default:!dup})
     const status=Array.isArray(meta.ai_status)?meta.ai_status.find(s=>['confirmed_none','pending_add','unverified','unopened_scope'].includes(s?.status)):undefined
     documents.push({entryKey:String(meta.entry_id??''),status:status?.status,note:status?.note,paragraphs:lines,images,written_time_raw:d?.time??String(meta.written_time_raw??'')})
@@ -255,9 +265,12 @@ export async function prepare(files:File[],seen:Map<string,string>,titles:Map<st
     docs.push({path,title:String(title??''),lines,meta,props,bodyStart,diaryDate,dates:[meta.entry_date,meta.date,property,...csvDates,filenameDate?.[0]]})
   }
   const edges=notion.pairDocuments(docs)
+  const replyHits=new Map<string,string[]>()
   const known=new Map<string,string>(),dated=new Map<string,string>()
   for(const r of [...existing].sort((a,b)=>a.response_id<b.response_id?-1:a.response_id>b.response_id?1:0)){
-    const sig=blockSignature(r.blocks),key=JSON.stringify([r.response_date,r.title_raw])
+    const sig=canonical(r.blocks),key=JSON.stringify([r.response_date,r.title_raw])
+    if(!replyHits.has(sig))replyHits.set(sig,[])
+    replyHits.get(sig)!.push(r.response_id)
     if(!known.has(sig))known.set(sig,r.response_id)
     if(r.response_date&&!dated.has(key))dated.set(key,r.response_id)
   }
@@ -273,8 +286,8 @@ export async function prepare(files:File[],seen:Map<string,string>,titles:Map<st
         : notion.parseNotionReply(path,lines,edges.get(path),props)
       if(!blocks.length){skipped.push({path,reason:'没有正文'});continue}
       const day=String(props['对应日期范围']||meta.response_date||notion.preferredDate(props,dateValue)||dates.find(Boolean)||'')
-      const sig=blockSignature(blocks),key=JSON.stringify([day,title]),dup=known.get(sig)??dated.get(key)??null
-      responses.push({id:'r'+responses.length,path,title_raw:title,response_date:day,block_count:blocks.length,stripped_properties:Object.keys(props),targets:[],duplicate_of:dup,selected_default:!dup})
+      const sig=canonical(blocks),key=JSON.stringify([day,title]),dup=known.get(sig)??dated.get(key)??null
+      responses.push({identity:'',match_ids:replyHits.get(sig)??[],id:'r'+responses.length,path,title_raw:title,response_date:day,block_count:blocks.length,stripped_properties:Object.keys(props),targets:[],duplicate_of:dup,selected_default:!dup})
       replyBlocks.push(blocks)
       if(!known.has(sig))known.set(sig,'batch')
       if(day&&!dated.has(key))dated.set(key,'batch')
@@ -291,6 +304,8 @@ export async function prepare(files:File[],seen:Map<string,string>,titles:Map<st
         for(const s of rel.split('/')){if(s==='..'){check(parts.length);parts.pop()}else if(s!=='.')parts.push(s)}
         const key=parts.join('/'),blob=all.get(key)
         if(!blob){warnings.push('同批缺少图片：'+rel);return}
+        if(!pictures.has(path))pictures.set(path,[])
+        pictures.get(path)!.push(key)
         if(/\.hei[cf]$/i.test(key)){warnings.push('跳过暂不支持的 HEIC 图片：'+rel+'（浏览器无法直接显示，可转为 JPG/PNG 后在「按篇整理」补挂）');return}
         const originals=meta.photo_originals
         if('entry_id' in meta && originals && typeof originals==='object' && Object.hasOwn(originals,rel)){
@@ -337,5 +352,84 @@ export async function prepare(files:File[],seen:Map<string,string>,titles:Map<st
     reply.targets=items.filter(i=>edges.get(reply.path)?.has(i.path)).map(i=>({id:i.id,title_raw:i.title_raw,
       entry_id:uniqueTargets.get(i.id)??null,note:notes.find(l=>l?.entry_id===documents[Number(i.id)].entryKey)?.note}))
   }
+  const hashes=new Map<string,string>()
+  async function source(path:string){
+    if(!hashes.has(path))hashes.set(path,await sha256Hex(await all.get(path)!.arrayBuffer()))
+    return [chains.get(path)!,hashes.get(path)!] as const
+  }
+  const nodes=new Map<string,Record<string,unknown>>(),links=new Map<string,string[]>()
+  for(const row of [...items,...responses]){
+    const reply='block_count' in row
+    const path=all.has(row.path)?row.path:row.path.slice(0,row.path.lastIndexOf('#'))
+    const [source_chain,content_sha256]=await source(path)
+    const images=[]
+    for(const key of pictures.get(path)??[])images.push(await source(key))
+    const semantic_digest=digest({body:reply?replyBlocks[Number(row.id.slice(1))]:documents[Number(row.id)].paragraphs,
+      date:reply?row.response_date:row.entry_date,precision:reply?null:row.date_precision,properties:row.stripped_properties,images})
+    nodes.set(row.id,{kind:reply?'response':'entry',source_chain,content_sha256,semantic_digest,
+      record_locator:path===row.path?'file':'csv:'+row.path.slice(path.length+1)})
+    links.set(row.id,[])
+  }
+  for(const r of responses)for(const t of r.targets){
+    links.get(r.id)!.push(t.id)
+    links.get(t.id)!.push(r.id)
+  }
+  for(const row of [...items,...responses]){
+    const node=nodes.get(row.id)!
+    const neighbors=links.get(row.id)!.map(id=>nodes.get(id)!).sort((a,b)=>canonical(a)<canonical(b)?-1:1)
+    row.identity=digest({...node,semantic_digest:digest([node.semantic_digest,neighbors])})
+  }
   return {documents,replyBlocks,preview:{responses,preview_token:newId(),items,skipped,summary:{entries:items.length,duplicates:items.filter(i=>i.duplicate_of).length}}}
+}
+
+const digest=(value:unknown)=>sha256Sync(new TextEncoder().encode(canonical(value)))
+const invalid=()=>new BatchError(400,'invalid_confirmation','确认数据无效，请核对勾选项和日期')
+export function validateConfirmation(p:Confirmation){
+  if(new TextEncoder().encode(JSON.stringify(p)).length>256*1024)
+    throw new BatchError(413,'payload_too_large','确认数据超过 256 KiB，请减少修改或分批勾选')
+  function validRows(rows:unknown,pattern:RegExp,fields:string[]){
+    return Array.isArray(rows)&&rows.every(r=>r&&typeof r.id==='string'&&pattern.test(r.id)&&
+      Object.entries(r).every(([k,v])=>fields.includes(k)&&typeof v==='string'))&&new Set(rows.map(r=>r.id)).size===rows.length
+  }
+  if(!p||typeof p.idempotency_key!=='string'||!p.idempotency_key.trim()||Array.from(p.idempotency_key).length>200||
+    typeof p.preview_token!=='string'||!/^[a-z0-9-]{16,100}$/.test(p.preview_token)||
+    Object.keys(p).some(k=>!['items','responses','preview_token','idempotency_key','conflict_token'].includes(k))||
+    ('conflict_token' in p&&(typeof p.conflict_token!=='string'||!/^([0-9a-f]{64})$/.test(p.conflict_token)))||
+    !validRows(p.items,/^(0|[1-9]\d*)$/,['id','title_raw','entry_date','date_precision','backfill_note'])||
+    ('responses' in p&&!validRows(p.responses,/^r(0|[1-9]\d*)$/,['id','response_date']))||
+    !(p.items.length||p.responses?.length)||
+    p.items.some(i=>Array.from(i.title_raw??'').length>2000||!['exact','month','year','unknown'].includes(i.date_precision??'unknown'))||
+    p.responses?.some(i=>Array.from(i.response_date??'').length>200))throw invalid()
+}
+
+export function recheck(stage:Awaited<ReturnType<typeof prepare>>,payload:Confirmation,
+                        entries:Map<string,string[]>,responses:Map<string,string[]>){
+  const conflicts:Conflict[]=[]
+  const selected=new Set(payload.items.map(i=>i.id))
+  function check(row:Item|ReplyItem,targets:string[],links:Conflict['links']=[]){
+    if(targets.some(id=>!row.match_ids.includes(id))||links.length)conflicts.push({id:row.id,target_ids:targets,links})
+  }
+  const hits=(id:string)=>entries.get(bodyKey(stage.documents[Number(id)].paragraphs))??[]
+  for(const change of payload.items){
+    const row=stage.preview.items[Number(change.id)]
+    if(!row)throw invalid()
+    try{validateChoice({...row,...change})}catch{throw invalid()}
+    check(row,hits(change.id))
+  }
+  for(const choice of payload.responses??[]){
+    const i=Number(choice.id.slice(1)),reply=stage.preview.responses[i]
+    if(!reply||Array.from(choice.response_date??reply.response_date).length>200)throw invalid()
+    const links:Conflict['links']=[]
+    for(const {id} of reply.targets){
+      if(selected.has(id))continue
+      const current=hits(id)
+      if(canonical(current)!==canonical(stage.preview.items[Number(id)].match_ids))links.push({id,target_ids:current})
+    }
+    check(reply,responses.get(canonical(stage.replyBlocks[i]))??[],links)
+  }
+  if(conflicts.length){
+    const {idempotency_key,conflict_token,...binding}=payload
+    const token=digest([binding,conflicts])
+    if(conflict_token!==token)throw new BatchError(409,'duplicate_changed','预览后同文记录或关联发生变化，请核对',conflicts,token)
+  }else if(payload.conflict_token)throw invalid()
 }

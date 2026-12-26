@@ -1,5 +1,6 @@
 /* Real downloads from isolated HTTP, file:// and desktop WebView2 fixtures. */
 const fs=require('node:fs/promises')
+const {watch,readFileSync}=require('node:fs')
 const path=require('node:path')
 const {createHash}=require('node:crypto')
 const {execFileSync}=require('node:child_process')
@@ -8,8 +9,10 @@ const assert=require('node:assert/strict')
 const {artifact,python,workspace}=require('./runtime.cjs')
 const {withFixture}=require('./v11-fixture.cjs')
 const zipCheck=[
-'import sys,json,zipfile,hashlib',
-'with zipfile.ZipFile(sys.argv[1]) as z:',
+'import sys,json,zipfile,hashlib,io',
+'raw=sys.stdin.buffer.read()',
+'assert hashlib.sha256(raw).hexdigest()==sys.argv[1]',
+'with zipfile.ZipFile(io.BytesIO(raw)) as z:',
 ' assert z.testzip() is None',
 ' names=z.namelist()',
 ' if sys.argv[2]=="backup":',
@@ -20,6 +23,29 @@ const zipCheck=[
 '  assert any(n.endswith("/quotes.md") for n in names) and any("/ai_responses/" in n for n in names)',
 '  if sys.argv[3]=="portable": assert all(i.flag_bits & 0x0800 for i in z.infolist())'
 ].join('\n')
+
+// The native host may move a completed download before the next polling tick.
+// Observe only final fixture ZIPs in the test's newly created download directory.
+async function nativeDownload(dir,click,wire){
+  const files=new Map()
+  const capture=name=>{
+    if(!/^LifeArchive-(Readable|Backup)-fixture-\d{8}-\d{6}\.zip$/.test(name))return
+    try{files.set(name,readFileSync(path.join(dir,name)))}
+    catch(e){if(!['ENOENT','EBUSY','EPERM'].includes(e.code))throw e}
+  }
+  const watcher=watch(dir,(_,name)=>capture(name))
+  try{
+    await click()
+    const receipt=await (await wire).json()
+    const until=Date.now()+20000
+    while(files.get(receipt.filename)?.length!==receipt.size){
+      capture(receipt.filename)
+      if(Date.now()>until)throw Error('Native download incomplete: '+receipt.filename)
+      await new Promise(resolve=>setTimeout(resolve,50))
+    }
+    return {receipt,bytes:files.get(receipt.filename)}
+  }finally{watcher.close()}
+}
 
 async function downloadChecks(page,dir,mode){
   if(mode==='native'){
@@ -36,25 +62,25 @@ async function downloadChecks(page,dir,mode){
     const wire=mode==='portable'?null:page.waitForResponse(r=>r.url().endsWith('/exports/'+kind) && r.request().method()==='POST')
     const download=mode==='native'?null:page.waitForEvent('download')
     const fetched=mode==='http'?page.waitForResponse(r=>new URL(r.url()).pathname.includes('/exports/download/')):null
-    await btn(kind==='readable'?'导出十年可读包（Markdown + 原图）':'导出完整备份（SQLite 可恢复包）').click()
-    const receipt=wire?await (await wire).json():null
-    let file=path.join(dir,kind+'.zip')
-    if(receipt)console.log('created',receipt.filename,receipt.size)
+    const click=()=>btn(kind==='readable'?'导出十年可读包（Markdown + 原图）':'导出完整备份（SQLite 可恢复包）').click()
+    let receipt,bytes
     if(download){
+      await click()
+      receipt=wire?await (await wire).json():null
+      const file=path.join(dir,kind+'.zip')
       const d=await download
       await d.saveAs(file)
       if(receipt)assert.equal(d.suggestedFilename(),receipt.filename)
       assert.ok(d.url().startsWith('blob:'),'browser download must use a Blob URL')
+      bytes=await fs.readFile(file)
     }else{
-      file=path.join(dir,receipt.filename)
-      const until=Date.now()+20000
-      while((await fs.stat(file).catch(()=>null))?.size!==receipt.size){
-        if(Date.now()>until)throw Error('Native download incomplete')
-        await new Promise(resolve=>setTimeout(resolve,100))
-      }
+      const result=await nativeDownload(dir,click,wire)
+      receipt=result.receipt
+      bytes=result.bytes
     }
-    const bytes=await fs.readFile(file),sha=createHash('sha256').update(bytes).digest('hex')
+    const sha=createHash('sha256').update(bytes).digest('hex')
     if(receipt){
+      console.log('created',receipt.filename,receipt.size)
       assert.equal(receipt.sha256,sha);assert.equal(receipt.size,bytes.length)
       assert.equal(receipt.counts.entries,8);assert.equal(receipt.counts.photos,9)
     }
@@ -68,7 +94,7 @@ async function downloadChecks(page,dir,mode){
     const status=page.locator('.archive-export').getByRole('status')
     const quotes=receipt?.counts.quotes??'[0-9]+'
     await status.filter({hasText:new RegExp('8 篇日记、9 张照片、'+quotes+' 条摘句 · SHA-256 '+sha.slice(0,12))}).waitFor()
-    execFileSync(python,['-B','-X','utf8','-c',zipCheck,file,kind,mode])
+    execFileSync(python,['-B','-X','utf8','-c',zipCheck,sha,kind,mode],{input:bytes})
     console.log(mode,kind,'download verified',bytes.length,sha)
   }
   await btn('关闭设置').click()

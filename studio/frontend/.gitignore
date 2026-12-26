@@ -9,5 +9,5 @@
 !/checks/
 !/checks/v11-fixture.cjs
 !/src/core/paragraphs.ts
-!/src/entrances/scheme-a/quoteTurn.ts
+!/src/entrances/stage/quoteTurn.ts
 !/checks/stage-motion.cjs

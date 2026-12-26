@@ -1,3 +1,4 @@
+import {BatchError} from '../core/batchImport'
 import type {DatePrecision} from '../core/displayDate'
 import {downloadFile,type ExportKind,type ExportReceipt,validReadingPrefs} from './adapter'
 import type { DataAdapter, ArchiveItem, ArchiveOperation, BinItem, Album, AlbumSummary, Hit, Queue, Photo, Simulation, ReadingPrefs, PhotoMetadata } from './adapter'
@@ -6,7 +7,7 @@ import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
 type WireClue =
   | { kind: 'quote'; entry_id: string; quote_id: string; quote_text: string; entry_date: string; date_precision?:DatePrecision
-      para_id: string; char_end: number; entry_count: number; linked: boolean | number; weight_override?: number }
+      para_id: string; char_start: number; char_end: number; created_at: string|null; entry_count: number; linked: boolean | number; weight_override?: number }
   | { kind: 'photo'; photo_id: string; set_id: string | null; width: number; height: number; has_inner_margin: number; taken_date_raw: string | null }
 
 export class HttpAdapter implements DataAdapter {
@@ -42,7 +43,8 @@ export class HttpAdapter implements DataAdapter {
     const result = await fetch(new URL(path, this.base), { cache: 'no-store', ...init })
     if(!result.ok && path.startsWith('imports/batch-')){
       const detail=await result.json().catch(()=>({}))
-      throw Error(detail.error || (result.status===413?'上传体积超过限额':'批量导入请求失败'))
+      throw new BatchError(result.status,detail.code,detail.error || (result.status===413?'上传体积超过限额':'批量导入请求失败'),
+        detail.conflicts,detail.conflict_token)
     }
     if (!result.ok) throw new Error('读取失败')
     return result.json() as Promise<T>
@@ -82,6 +84,9 @@ export class HttpAdapter implements DataAdapter {
     for(const file of files)body.append('files',file)
     return this.json<import('../core/batchImport').Preview>('imports/batch-preview',{method:'POST',headers:{'X-LA-Session-Token':this.token},body})
   }
+  async cancelBatch(preview_token:string){
+    await this.post('imports/batch-cancel',{preview_token})
+  }
   commitBatch(payload:import('../core/batchImport').Confirmation){
     return this.post<import('../core/batchImport').Result>('imports/batch-commit',payload)
   }
@@ -110,7 +115,8 @@ export class HttpAdapter implements DataAdapter {
   async discovery(): Promise<DiscoveryItem[]> {
     const rows = await this.json<WireClue[]>('discovery')
     return rows.map(r=>r.kind==='quote'?{kind:'quote',quoteId:r.quote_id,entryId:r.entry_id,quoteText:r.quote_text,
-      datePrecision:r.date_precision,entryDate:r.entry_date,paraId:r.para_id,charEnd:r.char_end,entryCount:r.entry_count,linked:!!r.linked,weightOverride:r.weight_override}:
+      datePrecision:r.date_precision,entryDate:r.entry_date,paraId:r.para_id,charStart:r.char_start,charEnd:r.char_end,
+      createdAt:r.created_at,entryCount:r.entry_count,linked:!!r.linked,weightOverride:r.weight_override}:
       {kind:'photo',photoId:r.photo_id,setId:r.set_id,width:r.width,height:r.height,
         hasInnerMargin:!!r.has_inner_margin,imageUrl:this.image(r.photo_id),dateHint:r.taken_date_raw})
   }

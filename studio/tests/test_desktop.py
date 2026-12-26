@@ -89,7 +89,165 @@ async function run() {
           target.origin !== new URL(url).origin) outside++
     })
     const button = name => page.getByRole('button', {name, exact:true})
+    async function dragText(line){
+      await line.scrollIntoViewIfNeeded()
+      await line.hover()
+      const [x,y,end]=await line.evaluate(el=>{
+        getSelection().removeAllRanges()
+        const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT)
+        let node=walker.nextNode()
+        while(node && node.data.trim().length<4)node=walker.nextNode()
+        const range=new Range(),start=node.data.length-node.data.trimStart().length
+        range.setStart(node,start)
+        range.setEnd(node,start+4)
+        const r=range.getBoundingClientRect()
+        return [r.left+1,r.top+r.height/2,r.right-1]
+      })
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(end,y,{steps:6})
+      await page.mouse.up()
+      assert.ok(await line.evaluate(el=>{
+        const s=getSelection()
+        return el.contains(s.anchorNode) && s.toString().trim().length>0 &&
+          el.dispatchEvent(new KeyboardEvent('keydown',{key:'c',ctrlKey:true,bubbles:true,cancelable:true})) &&
+          el.dispatchEvent(new Event('copy',{bubbles:true,cancelable:true}))
+      }),'native drag and uncancelled copy')
+      await page.evaluate(()=>getSelection().removeAllRanges())
+    }
     switch (process.argv[2]) {
+      case 'reload-prompt': {
+        const old=await page.evaluate(()=>performance.timeOrigin)
+        await page.keyboard.press('F5')
+        await page.waitForFunction(t=>performance.timeOrigin!==t,old)
+        await page.waitForFunction(()=>typeof window.pywebview?.api?.set_dirty==='function')
+        await button('整理').waitFor()
+        assert.equal(await page.locator('dialog[open]').count(),0)
+        break
+      }
+      case 'close-prompt':
+      case 'discard':
+      case 'dismiss':
+      case 'escape':
+      case 'backdrop': {
+        const prompt=page.getByRole('dialog',{name:'离开前确认'})
+        await prompt.waitFor()
+        assert.equal(await page.locator('dialog.archive-confirm[open]').count(),1)
+        assert.equal(await prompt.locator('h2').innerText(),'离开前确认')
+        assert.equal(await prompt.locator('p').innerText(),'尚有未收纳的日记、历史回应或未完成的批量导入。关闭后将丢失这些内容。')
+        assert.ok(await button('继续编辑').evaluate(el=>el===document.activeElement))
+        assert.ok(await page.evaluate(()=>window.promptRequests.length===1&&window.acks.length===1&&
+          window.promptRequests[0]===window.acks[0]))
+        if(process.argv[2]==='close-prompt')break
+        if(process.argv[2]==='discard'){
+          await button('放弃并关闭').evaluate(el=>{setTimeout(()=>el.click(),100)})
+          break
+        }
+        if(process.argv[2]==='escape')await page.keyboard.press('Escape')
+        else if(process.argv[2]==='backdrop')await page.mouse.click(2,2)
+        else await button('继续编辑').click()
+        await prompt.waitFor({state:'hidden'})
+        await page.waitForFunction(()=>window.cancelled===true)
+        await page.evaluate(()=>{window.acks=[];window.promptRequests=[];window.cancelled=false})
+        break
+      }
+      case 'lost':
+      case 'draft':
+      case 'continue': {
+        const field=page.locator('.work-form textarea[name=body]')
+        if(process.argv[2]!=='continue'){
+          await button('整理').click()
+          await button('收日记').click()
+          await page.evaluate(lost=>{
+            const api=window.pywebview.api,report=api.set_dirty
+            const ack=api.close_prompt_ack,result=api.close_prompt_result
+            window.promptRequests=[];window.acks=[]
+            window.chrome.webview.addEventListener('message',({data})=>{
+              if(data?.type!=='close_request')return
+              if(Object.keys(data).sort().join()!=='token,type'||!Number.isSafeInteger(data.token))throw Error('invalid close_request')
+              window.promptRequests.push(data.token)
+            })
+            api.close_prompt_ack=async(...args)=>{
+              if(args.length!==1||!Number.isSafeInteger(args[0]))throw Error('bad ack')
+              window.acks.push(args[0])
+              if(lost)return new Promise(()=>{})
+              return ack(...args)
+            }
+            api.close_prompt_result=async(...args)=>{
+              if(args.length!==2||!Number.isSafeInteger(args[0])||typeof args[1]!=='boolean')throw Error('bad result')
+              const accepted=await result(...args)
+              if(accepted&&!args[1])window.cancelled=true
+              return accepted
+            }
+            window.dirtyReports=[]
+            api.set_dirty=async(...args)=>{
+              if(args.length!==2||typeof args[0]!=='boolean'||!Number.isSafeInteger(args[1]))throw Error('bad dirty')
+              await report(...args)
+              window.dirtyReports.push(args)
+            }
+          },process.argv[2]==='lost')
+          await field.fill('虚构测试资料')
+          await page.waitForFunction(()=>window.dirtyReports.length>0)
+          assert.ok(await page.evaluate(async()=>{
+            const report=window.dirtyReports.at(-1)
+            if(report.length!==2||report[0]!==true||!Number.isSafeInteger(report[1]))return false
+            // A delayed clean report must not authorize closing.
+            await window.pywebview.api.set_dirty(false,report[1]-1)
+            return true
+          }))
+        }else{
+          assert.equal(await field.inputValue(),'虚构测试资料')
+          await field.fill('虚构测试资料 · 继续编辑')
+          assert.equal(await field.inputValue(),'虚构测试资料 · 继续编辑')
+        }
+        assert.ok(await page.evaluate(()=>window.dispatchEvent(new Event('beforeunload',{cancelable:true}))))
+        break
+      }
+      case 'quote': {
+        const get=route=>page.evaluate(async r=>(await fetch(r)).json(),route)
+        assert.equal((await get('session')).scope,'fixture')
+        const original=await get('discovery')
+        await button('查阅').click()
+        await page.locator('.work-row').filter({has:page.locator('small').filter({hasText:/· F001$/})}).getByRole('button').click()
+        const line=page.locator('#reader #F001-P1')
+        await line.scrollIntoViewIfNeeded()
+        assert.notEqual(await line.evaluate(el=>getComputedStyle(el).userSelect),'none','native prose is selectable')
+        await dragText(line)
+        const text=await line.evaluate(el=>{
+          const s=getSelection()
+          s.setBaseAndExtent(el.firstChild,2,el.firstChild,6)
+          return s.toString()
+        })
+        assert.equal(text.length,4)
+        await button('留下这句话').click()
+        await page.locator('.save-toast').filter({hasText:'这句话已留下'}).waitFor()
+        const rows=await get('discovery')
+        assert.equal(rows.length,original.length+1)
+        assert.ok(rows.some(q=>q.para_id==='F001-P1' && q.char_start===2 && q.char_end===6 && q.quote_text===text))
+        await page.locator('#reply-spine').click()
+        const reply=page.locator('#reply .prose p').first()
+        await reply.waitFor()
+        assert.notEqual(await reply.evaluate(el=>getComputedStyle(el).userSelect),'none')
+        await dragText(reply)
+        await page.keyboard.press('Escape')
+        await page.locator('.page-entry').waitFor()
+        await button('阅读设置').click()
+        await button('重置虚构演练集').click()
+        await button('确认重置').click()
+        await page.locator('.settings-panel[open]').waitFor({state:'hidden'})
+        await page.locator('.page-stage .stage-spread').waitFor()
+        assert.deepEqual(await get('discovery'),original)
+        assert.deepEqual([(await get('catalog')).length,(await get('photos')).length],[8,9])
+        await button('整理').click()
+        await button('按篇整理').click()
+        await button('选择篇目').click()
+        await page.getByRole('option',{name:/候船室的纸钟/}).click()
+        await dragText(page.locator('[data-para-body="F001-P1"]'))
+        await button('Life Archive').click()
+        await page.locator('.page-stage .stage-spread').waitFor()
+        console.log('WebView2 native selection + save + reset 8/9 PASS')
+        break
+      }
       case 'downloads':
         await require('./studio/frontend/checks/v13-export.cjs').downloadChecks(page,process.argv[3],'native')
         break
@@ -113,7 +271,13 @@ async function run() {
         break
       case 'stage': {
         await page.waitForFunction(() => typeof window.pywebview?.api?.set_caption_tone === 'function')
-        assert.deepEqual(await page.evaluate(() => Object.keys(window.pywebview.api).sort()), ['set_caption_tone','toggle_fullscreen'])
+        assert.deepEqual(await page.evaluate(() => Object.keys(window.pywebview.api).sort()), ['close_prompt_ack','close_prompt_result','set_caption_tone','set_dirty','toggle_fullscreen'])
+        assert.ok(await page.evaluate(async()=>{
+          const api=window.pywebview.api
+          return (await Promise.all([api.set_dirty('true',1),api.set_dirty(true,-1),api.set_dirty(true,1.5),
+            api.close_prompt_ack('1'),api.close_prompt_result(1,'true'),api.close_prompt_result(0,true),
+            api.close_prompt_ack(999999)])).every(v=>v===false)
+        }))
         assert.equal(await page.locator('.window-controls,.window-drag,meta[name="la-desktop-frame"]').count(), 0)
         await page.evaluate(async () => {
           try { await window.pywebview.api.set_caption_tone('invalid') }
@@ -205,11 +369,20 @@ run().catch(e => {
 
 class DesktopTests(unittest.TestCase):
     def setUp(self):
-        parent = db.local(desktop.CHECKS)
+        parent = db.local(db.DATA / "checks")
         parent.mkdir(parents=True, exist_ok=True)
         temp = tempfile.TemporaryDirectory(dir=parent, prefix="desktop-")
         self.work = Path(temp.name)
-        self.addCleanup(temp.cleanup)
+        def cleanup():
+            for attempt in range(6):
+                try:
+                    temp.cleanup()
+                    return
+                except PermissionError as exc:
+                    if getattr(exc, "winerror", None) != 32 or attempt == 5:
+                        raise
+                    time.sleep(.5)  # Wait for the fixture browser to close its last file.
+        self.addCleanup(cleanup)
         self.profile = self.work / "profile"
         self.root = self.work / "fixture"
 
@@ -306,6 +479,9 @@ class DesktopTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows Shell")
     def test_temporary_shortcuts_round_trip(self):
+        config = self.work / "broken-config.json"
+        config.write_bytes(b"{")
+        self.enterContext(patch.dict(os.environ, LIFE_ARCHIVE_CONFIG_PATH=str(config)))
         folder = self.work / "links"
         script = """
         $ErrorActionPreference='Stop'
@@ -328,6 +504,7 @@ class DesktopTests(unittest.TestCase):
             path, index = icon.rsplit(",", 1)
             self.assertEqual((Path(path), int(index)), (self.profile / "LifeArchive.ico", 0))
             self.assertEqual(Path(path).read_bytes(), app_icon.ico_bytes())
+            self.assertEqual(config.read_bytes(), b"{")
 
     @unittest.skipUnless(os.name == "nt", "windowed runtime")
     def test_startup_failure_has_sanitized_local_diagnostic(self):
@@ -351,7 +528,37 @@ class DesktopTests(unittest.TestCase):
     def test_real_webview2_window_reuse_and_shutdown(self):
         self.check_window(native=True)
 
-    def check_window(self, native, *, default_profile=False):
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_dirty_cancel_and_continue(self):
+        self.check_window(True, scenario="continue")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_dirty_repeated_close(self):
+        self.check_window(True, scenario="repeat")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_dirty_confirm_exit(self):
+        self.check_window(True, scenario="confirm")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_clean_direct_exit(self):
+        self.check_window(True, scenario="clean")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_dirty_parent_exit(self):
+        self.check_window(True, scenario="parent")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_dirty_fallback(self):
+        self.check_window(True, scenario="fallback")
+
+    def check_window(self, native, *, default_profile=False, scenario=None):
         # Insist on real Chrome even if an operator configured another default.
         chrome = desktop.browser_path()
         self.assertTrue(chrome and chrome.name.lower() == "chrome.exe", "Chrome is required for desktop acceptance")
@@ -360,7 +567,7 @@ class DesktopTests(unittest.TestCase):
                 "--instance-key", uuid4().hex, "--no-dialog"]
         if default_profile:
             self.assertTrue(db.IS_EXTERNAL_DATA)
-            self.profile = desktop.PROFILES / "fixture"
+            self.profile = db.DATA / "app_profile/fixture"
             self.root = db.DEMO
             args = args[:args.index("--root")] + ["--no-dialog"]
         env = dict(os.environ, LA_APP_BROWSER="" if native else str(chrome),
@@ -433,23 +640,95 @@ class DesktopTests(unittest.TestCase):
             with closing(HTTPConnection("127.0.0.1", port, timeout=2)) as client:
                 client.request("GET", "/favicon.ico")
                 self.assertEqual(client.getresponse().read(), app_icon.ico_bytes())
+            if scenario:
+                get_window = desktop.bind(u, "GetWindow", w.HWND, w.HWND, w.UINT)
+                def dialog():
+                    owned = []
+                    @win.callback
+                    def visit(candidate, _):
+                        if get_window(candidate, 4) == hwnd and win.visible(candidate):
+                            label = ctypes.create_unicode_buffer(64)
+                            win.class_name(candidate, label, len(label))
+                            if label.value == "#32770":
+                                owned.append(candidate)
+                        return True
+                    win.enum(visit, 0)
+                    self.assertLessEqual(len(owned), 1)
+                    return owned[0] if owned else None
+
+                if scenario != "clean":
+                    control("lost" if scenario == "fallback" else "draft")
+                    start = time.monotonic()
+                    for _ in range(6 if scenario == "repeat" else 1):
+                        self.assertTrue(win.post(hwnd, 0x10, 0, 0))
+                    if scenario == "fallback":
+                        popup = until(dialog, 5)
+                        delay = time.monotonic() - start
+                        self.assertGreaterEqual(delay, .48)
+                        self.assertLess(delay, 2)
+                        print(f"unacknowledged fallback={delay:.3f}s")
+                    else:
+                        for action in (["escape", "backdrop", "dismiss"] if scenario == "continue"
+                                       else ["dismiss"] if scenario == "repeat" else []):
+                            control(action)
+                            self.assertIsNone(proc.poll())
+                            self.assertFalse(dialog())
+                            self.assertTrue(win.post(hwnd, 0x10, 0, 0))
+                        control("close-prompt")
+                        self.assertFalse(dialog())
+                        if scenario == "repeat":
+                            control("reload-prompt")
+                            control("draft")
+                            self.assertTrue(win.post(hwnd, 0x10, 0, 0))
+                        elif scenario == "continue":
+                            control("dismiss")
+                            control("continue")
+                            self.assertTrue(win.post(hwnd, 0x10, 0, 0))
+                before = time.monotonic()
+                if scenario == "parent":
+                    proc.kill()  # Only this test's isolated launcher, with the owned dialog still open.
+                    self.assertNotEqual(proc.wait(timeout=12), 0)
+                else:
+                    if scenario == "clean":
+                        self.assertTrue(win.post(hwnd, 0x10, 0, 0))
+                    elif scenario == "fallback":
+                        self.assertTrue(win.post(popup, 0x111, 6, 0))  # IDYES
+                    else:
+                        control("discard")
+                    self.assertEqual(proc.wait(timeout=12), 0)
+                for handle in handles:
+                    self.assertEqual(wait(handle, max(0, int(1000*(before+12-time.monotonic())))), 0)
+                self.assertLess(time.monotonic()-before, 12)
+                self.check_released(record, port)
+                print(f"WebView2 {scenario} close={time.monotonic()-before:.2f}s handles/record/port/SQLite/workspace released")
+                return
             if native:
                 dpi = desktop.bind(u, "SetThreadDpiAwarenessContext", w.HANDLE, w.HANDLE)
                 previous = dpi(-4)
                 self.addCleanup(dpi, previous)
-                u.SetWindowPos(w.HWND(hwnd), None, 40, 40, 860, 620, 0x14)
+                class Monitor(ctypes.Structure):
+                    _fields_ = [("size",w.DWORD),("monitor",w.RECT),("work",w.RECT),("flags",w.DWORD)]
+                info = Monitor()
+                info.size = ctypes.sizeof(info)
+                # A managed session may place recalled windows on a dedicated display.
+                # Pick that display before measuring the original bounds, never on recall.
+                point = os.environ.get("LA_TEST_DISPLAY_POINT")
+                if point:
+                    x, y = map(int, point.split(","))
+                    monitor = desktop.bind(u,"MonitorFromPoint",w.HANDLE,w.POINT,w.DWORD)(w.POINT(x,y),0)
+                else:
+                    monitor = desktop.bind(u,"MonitorFromWindow",w.HANDLE,w.HWND,w.DWORD)(hwnd,2)
+                self.assertTrue(monitor)
+                self.assertTrue(u.GetMonitorInfoW(w.HANDLE(monitor),ctypes.byref(info)))
+                # Stay on the window's monitor. Crossing monitors can change DPI on restore.
+                self.assertTrue(u.SetWindowPos(w.HWND(hwnd), None, info.work.left+40,
+                                               info.work.top+40, 860, 620, 0x14))
                 original = bounds()
                 left, top, right, _ = original
                 xc, yc = (left+right)//2, (top+client_bounds()[1])//2
                 result = ctypes.c_size_t()
                 self.assertTrue(win.send(hwnd,0x84,0,((yc&0xffff)<<16)|(xc&0xffff),2,1000,ctypes.byref(result)))
                 self.assertEqual(result.value, 2)  # HTCAPTION
-                class Monitor(ctypes.Structure):
-                    _fields_ = [("size",w.DWORD),("monitor",w.RECT),("work",w.RECT),("flags",w.DWORD)]
-                info = Monitor()
-                info.size = ctypes.sizeof(info)
-                monitor = desktop.bind(u,"MonitorFromWindow",w.HANDLE,w.HWND,w.DWORD)(hwnd,2)
-                self.assertTrue(u.GetMonitorInfoW(w.HANDLE(monitor),ctypes.byref(info)))
                 def check_frame(tone):
                     self.assertTrue(u.GetWindowLongW(w.HWND(hwnd), -20) & 1)  # WS_EX_DLGMODALFRAME
                     self.assertTrue(has_native_icons())
@@ -465,6 +744,7 @@ class DesktopTests(unittest.TestCase):
                     self.assertFalse(u.IsZoomed(w.HWND(hwnd)))
                 check_frame(0xEEF3F5)
                 control("stage")
+                control("quote")
                 download_dir = db.local(self.work/"download-check")
                 download_dir.mkdir()
                 subprocess.run(["node", "-e", WEBVIEW_CHECK, str(debug_port), "downloads", str(download_dir)],
@@ -520,6 +800,16 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse((self.work / "unused").exists())
             self.assertEqual(json.loads(record.read_bytes()), state)
             self.assertFalse(win.minimized(hwnd))
+            # An exact repeat also recalls the HWND. Console must stay out.
+            subprocess.run(args, cwd=db.PROJECT, env=env, check=True, timeout=8)
+            console = [str(desktop.windowed_python().with_name("python.exe")), "-E", "-B", "-X", "utf8",
+                       "-m", "studio.backend.server", "--scope", "fixture", "--no-browser"]
+            if not default_profile:
+                console.extend(["--root", str(self.root)])
+            refused = subprocess.run(console, cwd=db.PROJECT, env=env, capture_output=True, timeout=8)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("占用", refused.stderr.decode("utf8"))
+            self.assertEqual(json.loads(record.read_bytes()), state)
             if native:
                 self.assertEqual(bounds(), original)
             else:
@@ -536,16 +826,7 @@ class DesktopTests(unittest.TestCase):
             for handle in handles:
                 self.assertEqual(wait(handle, 1000), 0)
             close_seconds = time.monotonic() - before
-            self.assertFalse(record.exists())
-            with socket.socket() as rebound:
-                rebound.bind(("127.0.0.1", port))
-                rebound.listen(1)
-            with closing(sqlite3.connect((self.root / "fixture.sqlite").as_uri() + "?mode=rw",
-                                         uri=True, timeout=0)) as con:
-                con.execute("PRAGMA locking_mode=EXCLUSIVE")
-                con.execute("BEGIN EXCLUSIVE")
-                con.execute("CREATE TABLE desktop_lock_probe(id INTEGER)")
-                con.rollback()
+            self.check_released(record, port)
             engine = "WebView2" if native else "Chrome"
             print(f"desktop fixture {engine}: reuse={reuse_seconds:.2f}s close={close_seconds:.2f}s port/SQLite released")
         finally:
@@ -561,3 +842,18 @@ class DesktopTests(unittest.TestCase):
             for handle in handles:
                 wait(handle, 5000)
                 win.close_handle(handle)
+
+    def check_released(self, record, port):
+        self.assertFalse(record.exists())
+        with socket.socket() as rebound:
+            rebound.bind(("127.0.0.1", port))
+            rebound.listen(1)
+        with closing(sqlite3.connect((self.root / "fixture.sqlite").as_uri() + "?mode=rw",
+                                     uri=True, timeout=0)) as con:
+            con.execute("PRAGMA locking_mode=EXCLUSIVE")
+            con.execute("BEGIN EXCLUSIVE")
+            con.execute("CREATE TABLE desktop_lock_probe(id INTEGER)")
+            con.rollback()
+        from studio.backend import workspace
+        with workspace.own(self.root, "fixture"):
+            pass

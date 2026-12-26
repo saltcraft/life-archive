@@ -184,7 +184,9 @@ class TrashTests(unittest.TestCase):
         with closing(db.connect(self.root)) as c:
             self.assertEqual(trash.contents(c)[0]["purging"],1)
         with self.assertRaises(ValueError):self.act("restore","photo",key,stamp)
-        server.Application("fixture",self.root)
+        from studio.backend import workspace
+        with workspace.own(self.root, "fixture") as lease:
+            server.Application("fixture",self.root).startup_housekeeping(lease)
         with closing(db.connect(self.root)) as c:
             self.assertEqual(trash.contents(c),[]);self.assertFalse(c.execute("PRAGMA foreign_key_check").fetchall())
         self.assertFalse(copy.exists())

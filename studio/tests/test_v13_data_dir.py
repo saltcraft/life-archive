@@ -6,11 +6,10 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from studio.backend import db
+from studio.backend import db, workspace
 
 MODULE = "studio.tests.test_v13_data_dir"
 
@@ -48,7 +47,8 @@ def unchanged_default_data():
 class DataDirectoryTests(unittest.TestCase):
     def run_external(self, scenario):
         with tempfile.TemporaryDirectory(prefix="la-data-") as folder, unchanged_default_data():
-            env = dict(os.environ, LIFE_ARCHIVE_DATA_DIR=str(Path(folder).resolve()))
+            env = dict(os.environ, LIFE_ARCHIVE_DATA_DIR=str(Path(folder).resolve()),
+                       LIFE_ARCHIVE_CONFIG_PATH=str(Path(folder).resolve().with_suffix(".json")))
             subprocess.run([sys.executable, "-E", "-B", "-X", "utf8", "-m", MODULE, scenario],
                            env=env, cwd=db.PROJECT, check=True, timeout=300)
 
@@ -77,6 +77,10 @@ class DataDirectoryTests(unittest.TestCase):
             base = Path(folder).resolve()
             invalid = ["relative", base / ".." / "other", db.DEFAULT_PERSONAL,
                        db.DEFAULT_PERSONAL / "child", db.DEFAULT_DATA]
+            for value in invalid:
+                with self.subTest(value=value), patch.dict(os.environ, LIFE_ARCHIVE_DATA_DIR=str(value)):
+                    with self.assertRaises(ValueError):
+                        db.resolve_data_dir()
             link = base / "link"
             target = base / "target"
             target.mkdir()
@@ -85,7 +89,7 @@ class DataDirectoryTests(unittest.TestCase):
                                check=True, capture_output=True)
             else:
                 link.symlink_to(target, target_is_directory=True)
-            for value in [*invalid, link, link / "missing"]:
+            for value in [link, link / "missing"]:
                 with self.subTest(value=value), patch.dict(os.environ, LIFE_ARCHIVE_DATA_DIR=str(value)):
                     with self.assertRaises(ValueError):
                         db.resolve_data_dir()
@@ -109,6 +113,10 @@ def check_archive(t):
     from studio.tests.test_rc2 import picture
 
     root = db.PERSONAL
+    with t.assertRaises(ValueError):
+        server.Application("personal")
+    t.assertFalse(root.exists())
+    workspace.manage("init-archive")
     server.Application("personal")
     t.assertEqual(json.loads(db.prefs_path(root).read_bytes()), preferences.DEFAULTS)
     t.assertTrue((root / "photos_orig").is_dir())
@@ -162,11 +170,11 @@ def check_archive(t):
     t.assertFalse((db.DATA / "photos_derived").exists())
     t.assertEqual(db.prefs_path(db.LIVE), db.LIVE / "prefs.json")
     t.assertEqual(db.media_path(db.LIVE, "photos_orig/test"), db.LIVE / "photos_orig/test")
-    args = SimpleNamespace(scope="personal", instance_key=None)
-    key = desktop_app.mutex_key(args, desktop_app.PROFILES / "personal")
-    with patch.object(db, "IS_EXTERNAL_DATA", False):
-        t.assertEqual(desktop_app.mutex_key(args, desktop_app.PROFILES / "personal"), "personal")
-    t.assertNotEqual(key, "personal")
+    key = workspace.lock_key(root, "personal")
+    t.assertEqual(key, workspace.lock_key(db.DATA / "personal", "personal"))
+    t.assertNotEqual(key, workspace.lock_key(root, "fixture"))
+    t.assertNotEqual(key, workspace.lock_key(fresh, "personal"))
+    t.assertNotEqual(key, desktop_app.profile_key(db.DATA / "app_profile/personal"))
     for protected in (db.PERSONAL, db.DEFAULT_PERSONAL):
         for operation in (lambda: backup.restore(backup_zip, protected / "copy"),
                           lambda: backup.export_backup(root, protected / "backup"),
@@ -184,16 +192,22 @@ def check_archive(t):
 def check_desktop(t):
     from studio.backend import app_icon
     from studio.tests.test_desktop import DesktopTests
+    failures = []
     for native in (False, True):
         case = DesktopTests()
         try:
-            case.setUp()
-            case.check_window(native, default_profile=True)
-        finally:
-            case.doCleanups()
+            try:
+                case.setUp()
+                case.check_window(native, default_profile=True)
+            finally:
+                case.doCleanups()
+        except Exception as exc:
+            failures.append(exc)
+    if failures:
+        raise ExceptionGroup("external desktop regressions", failures)
     t.assertTrue((db.DATA / "app_profile/fixture").is_dir())
     t.assertTrue((db.DATA / "webview_profile/fixture").is_dir())
-    t.assertEqual(app_icon.DEFAULT.read_bytes(), app_icon.ico_bytes())
+    t.assertEqual(app_icon.default_path().read_bytes(), app_icon.ico_bytes())
 
 
 if __name__ == "__main__":

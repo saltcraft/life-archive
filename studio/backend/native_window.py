@@ -32,10 +32,16 @@ class Placement(ctypes.Structure):
 
 
 def run(config):
+    from .workspace import Context, checked
+    from pathlib import Path
+    data = Path(config["data_dir"])
+    if data != db.DEFAULT_DATA:
+        data = checked(data)
+    db.freeze(Context(data, "parent"))
     import webview
     from System import Action, Boolean, Func
     from System.Drawing import ColorTranslator
-    from System.Windows.Forms import Screen
+    from System.Windows.Forms import Screen, Timer
 
     url = config["url"]
     origin = urlsplit(url)
@@ -125,7 +131,141 @@ def run(config):
         apply_tone(current_tone)
         return False
 
+    # FormClosing reads only cached state. Never call the web process or wait
+    # for a JS reply here. Bridge deliveries may arrive out of order.
+    dirty = confirming = allow_close_once = force_shutdown = False
+    sequence = -1
+    token = 0
+    acknowledged = fallback_open = False
+    timer = None
+    get_popup = bind(user, "GetLastActivePopup", w.HWND, w.HWND)
+
+    # All transitions except the emergency flag run on the form thread. The
+    # bridge calls below originate on pywebview workers, never in FormClosing.
+    def stop_timer():
+        nonlocal timer
+        if timer is not None:
+            timer.Stop()
+            timer.Dispose()
+            timer = None
+
+    def complete(leave):
+        nonlocal confirming, allow_close_once
+        stop_timer()
+        confirming = False
+        form = window.native
+        if leave and not force_shutdown and not form.IsDisposed:
+            allow_close_once = True
+            form.BeginInvoke(Action(form.Close))
+
+    def request_prompt(current):
+        nonlocal timer
+        form = window.native
+        if force_shutdown or form.IsDisposed or not confirming or token != current:
+            return
+
+        def fallback(*_):
+            nonlocal fallback_open
+            if force_shutdown or form.IsDisposed or not confirming or token != current or acknowledged:
+                return
+            stop_timer()
+            fallback_open = True  # reject late web replies during the modal message loop
+            try:
+                leave = win.message(form.Handle.ToInt64(),
+                    "尚有未收纳的日记、历史回应或未完成的批量导入。关闭后将丢失这些内容。\n\n确定放弃并关闭吗？选择“否”可继续编辑。",
+                    TITLE, 0x134) == 6  # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2
+            finally:
+                fallback_open = False
+            if confirming and token == current:
+                complete(leave)
+
+        timer = Timer()
+        timer.Interval = 500
+        timer.Tick += fallback
+        timer.Start()
+        try:
+            form.webview.CoreWebView2.PostWebMessageAsJson(json.dumps({"type": "close_request", "token": current}))
+        except Exception:
+            pass  # Renderer unavailable. The same timer still owns this request.
+
+    def closing(form, args):
+        nonlocal confirming, allow_close_once, token, acknowledged
+        if force_shutdown:
+            return
+        if allow_close_once:
+            allow_close_once = False
+            return
+        if not dirty and not confirming:
+            return
+        args.Cancel = True
+        if not confirming:
+            confirming, acknowledged = True, False
+            token += 1
+            current = token
+            form.BeginInvoke(Action(lambda: request_prompt(current)))
+
+    def dismiss_fallback(form):
+        if fallback_open:
+            owner = form.Handle.ToInt64()
+            popup = get_popup(owner)
+            if popup and popup != owner:
+                win.post(popup, 0x111, 7, 0)
+
+    def shutdown():
+        nonlocal force_shutdown
+        force_shutdown = True
+        form = window.native
+        if form is None or form.IsDisposed or not form.IsHandleCreated:
+            return  # setup also checks force_shutdown
+        def finish():
+            if form.IsDisposed:
+                return
+            stop_timer()
+            dismiss_fallback(form)
+            form.BeginInvoke(Action(form.Close))
+        form.BeginInvoke(Action(finish))
+
+    def active_prompt(current):
+        return (type(current) is int and current == token and confirming
+                and not fallback_open and not force_shutdown)
+
     class Caption:
+        def set_dirty(self, value, seq):
+            if type(value) is not bool or type(seq) is not int or not 0 <= seq < 2**53:
+                return False
+
+            def update():
+                nonlocal dirty, sequence
+                if force_shutdown or seq <= sequence:
+                    return False
+                sequence, dirty = seq, value
+                if not dirty and confirming:
+                    dismiss_fallback(window.native)
+                    complete(False)
+                return True
+
+            return bool(window.native.Invoke(Func[Boolean](update)))
+
+        def close_prompt_ack(self, token):
+            def accept():
+                nonlocal acknowledged
+                if not active_prompt(token) or acknowledged:
+                    return False
+                acknowledged = True
+                stop_timer()
+                return True
+
+            return bool(window.native.Invoke(Func[Boolean](accept)))
+
+        def close_prompt_result(self, token, leave):
+            def resolve():
+                if not active_prompt(token) or type(leave) is not bool:
+                    return False
+                complete(leave)
+                return True
+
+            return bool(window.native.Invoke(Func[Boolean](resolve)))
+
         def toggle_fullscreen(self):
             return bool(window.native.Invoke(Func[Boolean](fullscreen)))
 
@@ -138,7 +278,7 @@ def run(config):
     webview.settings["ALLOW_DOWNLOADS"] = True
     webview.settings["ALLOW_FILE_URLS"] = False
     window = webview.create_window(TITLE, url, js_api=Caption(), width=1280, height=840,
-                                   min_size=(860, 620), frameless=False, resizable=True,
+                                   min_size=(860, 620), frameless=False, resizable=True, text_select=True,
                                    background_color="#f6f4ef")
 
     def guard(sender, event):
@@ -168,15 +308,16 @@ def run(config):
 
     def ready(sender, event):
         if not event.IsSuccess:
-            window.native.BeginInvoke(Action(window.native.Close))
+            shutdown()
             return
         install_navigation_guard(sender.CoreWebView2)
 
     def setup():
         from webview.platforms import winforms
         form = window.native
-        if winforms.renderer != "edgechromium":
-            form.BeginInvoke(Action(form.Close))
+        form.FormClosing += closing
+        if force_shutdown or winforms.renderer != "edgechromium":
+            shutdown()
             return
         # The WinForms control may already have initialized while its form was constructed.
         core = form.webview.CoreWebView2
@@ -190,10 +331,12 @@ def run(config):
         caption_icons(hwnd)
 
     def loaded():
-        if record.exists():
+        if force_shutdown or record.exists():
             return
         form = window.native
         def publish():
+            if force_shutdown:
+                return
             core = form.webview.CoreWebView2
             state = dict(engine="edgechromium", hwnd=form.Handle.ToInt64(), window_pid=os.getpid(),
                          browser_pid=int(core.BrowserProcessId), port=origin.port, title=TITLE,
@@ -205,14 +348,24 @@ def run(config):
 
     def watch_parent():
         os.read(sys.stdin.fileno(), 1)
-        window.destroy()
+        shutdown()
 
     window.events.before_show += setup
     window.events.loaded += loaded
     with window_icons(win, db.local(config["icon"])) as icons:
         Thread(target=watch_parent, daemon=True).start()
-        webview.start(gui="edgechromium", storage_path=str(storage), private_mode=False, debug=False,
-                      icon=config["icon"])
+        try:
+            webview.start(gui="edgechromium", storage_path=str(storage), private_mode=False, debug=False,
+                          icon=config["icon"])
+        finally:
+            # A killed launcher cannot run its normal record cleanup. Never
+            # remove the record of a subsequently started instance.
+            if force_shutdown:
+                try:
+                    if json.loads(record.read_bytes()).get("window_pid") == os.getpid():
+                        record.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    pass
 
 
 if __name__ == "__main__":

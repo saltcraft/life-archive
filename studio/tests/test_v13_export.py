@@ -185,7 +185,10 @@ class ExportTests(unittest.TestCase):
 
         keep = folder / "keep.txt"
         keep.touch()
-        restarted = server.Application("fixture", self.root)
+        from studio.backend import workspace
+        with workspace.own(self.root, "fixture") as lease:
+            restarted = server.Application("fixture", self.root)
+            restarted.startup_housekeeping(lease)
         self.assertEqual(restarted.tickets, {})
         self.assertEqual(list(folder.iterdir()), [keep])
 

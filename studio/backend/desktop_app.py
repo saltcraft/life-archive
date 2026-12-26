@@ -15,10 +15,8 @@ from threading import Lock, Thread
 import time
 import webbrowser
 
-from . import db
+from . import db, workspace
 
-CHECKS = db.DATA / "checks"
-PROFILES = db.DATA / "app_profile"
 TITLE = "Life Archive"
 RECOVERY = "请检查工程内的页面与运行组件，或用 scripts/start.cmd 恢复组件。"
 POLL = 0.15
@@ -29,8 +27,8 @@ class DesktopError(Exception):
 
 
 def checked_override(path):
-    path = Path(path).absolute()
-    if CHECKS not in path.parents:
+    path = workspace.absolute(path)
+    if db.DATA / "checks" not in path.parents:
         raise ValueError("test directory")
     return db.local(path)
 
@@ -155,15 +153,15 @@ def focus_existing(win, record):
                     if win.minimized(hwnd):
                         win.show(hwnd, 9)
                     win.foreground(hwnd)
-                    return
+                    return True
             if state["browser_pid"] is None:  # The default browser owns its own tabs.
-                return
+                return True
             hwnd = win.window(state["browser_pid"])
             if hwnd:
                 if win.minimized(hwnd):
                     win.show(hwnd, 9)  # SW_RESTORE
                 win.foreground(hwnd)
-                return
+                return True
         except (FileNotFoundError, ValueError, KeyError):
             pass
         time.sleep(POLL)
@@ -289,9 +287,9 @@ def native_session(site, scope, profile, icon, record, win):
     from importlib.util import find_spec
     if find_spec("webview") is None:
         return False
-    storage = db.local(profile / "webview" if CHECKS in profile.parents else db.DATA / "webview_profile" / scope)
+    storage = db.local(profile / "webview" if db.DATA / "checks" in profile.parents else db.DATA / "webview_profile" / scope)
     with serving(site) as worker:
-        config = dict(url="http://" + site.host + site.prefix, scope=scope, storage=str(storage),
+        config = dict(data_dir=str(db.DATA), url="http://" + site.host + site.prefix, scope=scope, storage=str(storage),
                       icon=str(icon), record=str(record), launcher_pid=os.getpid(), console_window=bool(win.console()))
         with subprocess.Popen([str(windowed_python()), "-E", "-B", "-X", "utf8", "-m", "studio.backend.native_window"],
                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -321,71 +319,83 @@ def native_session(site, scope, profile, icon, record, win):
                                        creationflags=subprocess.CREATE_NO_WINDOW, capture_output=True)
 
 
-def mutex_key(args, profile):
-    key = args.scope
-    if db.IS_EXTERNAL_DATA:
-        key += "_" + db.digest(os.fsencode(str(db.DATA).casefold()))[:24]
-    if CHECKS in profile.parents:
-        key += "_" + db.digest(os.fsencode(str(profile).casefold()))[:24]
-        if args.instance_key:
-            key += "_" + args.instance_key
-    return key
+def profile_key(profile):
+    return db.digest(os.fsencode(str(profile.resolve()).casefold()))[:24]
 
 
 def launch(args, root, profile, win):
-    from . import server
+    root = db.local(root)
     record = db.local(profile / "instance.json")
-    with win.mutex(mutex_key(args, profile)) as first:
+    with win.mutex(profile_key(profile)) as first:
         if not first:
-            focus_existing(win, record)
+            if not focus_existing(win, record):
+                raise workspace.Busy()
             return
-        record.unlink(missing_ok=True)
-        try:
-            server.static_asset("")
-        except (KeyError, OSError) as exc:
-            raise DesktopError("无法读取页面文件 studio/frontend/dist/index.html。") from exc
-        from waitress import create_server  # Check the runtime before opening an archive.
-        from . import app_icon
-        browser_override = os.environ.get("LA_APP_BROWSER")
-        browser = browser_path(browser_override)
-        site = server.Application(args.scope, root)
-        app = site if browser else TabLease(site)
-        proc = None
-        try:
-            icon = app_icon.write_icon(profile / "LifeArchive.ico" if CHECKS in profile.parents else app_icon.DEFAULT)
-            if os.environ.get("LA_DESKTOP_ENGINE") != "chrome" and not browser_override:
-                if native_session(site, args.scope, profile, icon, record, win):
-                    return
-            with serving(app) as worker:
-                url = "http://" + site.host + site.prefix
-                if browser:
-                    proc = subprocess.Popen(browser_args(browser, url, profile), cwd=db.PROJECT)
-                else:
-                    if not args.no_dialog:
-                        win.message(None, "未找到 Chrome 或 Edge，将用系统默认浏览器打开。", TITLE, 64)
-                    app.initial_deadline = time.monotonic() + 60
-                    if not webbrowser.open(url):
-                        raise DesktopError("系统默认浏览器未能打开本机页面。")
-                state = dict(launcher_pid=os.getpid(), browser_pid=proc.pid if proc else None,
-                             title=TITLE, port=int(site.host.split(":")[1]), console_window=bool(win.console()))
-                if proc:
-                    def publish(hwnd):
-                        record.write_bytes(db.encoded(dict(state, hwnd=hwnd, window_pid=proc.pid)))
-                    with window_icons(win, icon) as icons:
-                        monitor(win, proc, worker, icons, publish)
-                else:
-                    record.write_bytes(db.encoded(state))
-                    while app.active():
-                        if not worker.is_alive():
-                            raise DesktopError("本机阅读服务意外停止。")
-                        time.sleep(POLL)
-        finally:
+        with workspace.own(root, args.scope) as lease:
+            if args.scope == "personal":
+                db.context().verify()
+            profile.mkdir(parents=True, exist_ok=True)
             try:
-                if proc and proc.poll() is None:
-                    proc.terminate()  # Only our private browser, after the last window disappears.
-                    proc.wait(timeout=5)
-            finally:
-                db.local(record).unlink(missing_ok=True)
+                run_window(args, root, profile, record, win, lease)
+            except Exception as exc:
+                try:
+                    with db.local(profile / "launcher.log").open("a", encoding="utf-8") as log:
+                        log.write(time.strftime("%Y-%m-%d %H:%M:%S ") + type(exc).__name__ + " " + RECOVERY + "\n")
+                except (ValueError, OSError):
+                    pass
+                raise
+
+
+def run_window(args, root, profile, record, win, lease):
+    from . import server
+    record.unlink(missing_ok=True)
+    try:
+        server.static_asset("")
+    except (KeyError, OSError) as exc:
+        raise DesktopError("无法读取页面文件 studio/frontend/dist/index.html。") from exc
+    from waitress import create_server  # Check the runtime before opening an archive.
+    from . import app_icon
+    browser_override = os.environ.get("LA_APP_BROWSER")
+    browser = browser_path(browser_override)
+    site = server.Application(args.scope, root)
+    site.startup_housekeeping(lease)
+    app = site if browser else TabLease(site)
+    proc = None
+    try:
+        icon = app_icon.write_icon(profile / "LifeArchive.ico" if db.DATA / "checks" in profile.parents else None)
+        if os.environ.get("LA_DESKTOP_ENGINE") != "chrome" and not browser_override:
+            if native_session(site, args.scope, profile, icon, record, win):
+                return
+        with serving(app) as worker:
+            url = "http://" + site.host + site.prefix
+            if browser:
+                proc = subprocess.Popen(browser_args(browser, url, profile), cwd=db.PROJECT)
+            else:
+                if not args.no_dialog:
+                    win.message(None, "未找到 Chrome 或 Edge，将用系统默认浏览器打开。", TITLE, 64)
+                app.initial_deadline = time.monotonic() + 60
+                if not webbrowser.open(url):
+                    raise DesktopError("系统默认浏览器未能打开本机页面。")
+            state = dict(launcher_pid=os.getpid(), browser_pid=proc.pid if proc else None,
+                         title=TITLE, port=int(site.host.split(":")[1]), console_window=bool(win.console()))
+            if proc:
+                def publish(hwnd):
+                    record.write_bytes(db.encoded(dict(state, hwnd=hwnd, window_pid=proc.pid)))
+                with window_icons(win, icon) as icons:
+                    monitor(win, proc, worker, icons, publish)
+            else:
+                record.write_bytes(db.encoded(state))
+                while app.active():
+                    if not worker.is_alive():
+                        raise DesktopError("本机阅读服务意外停止。")
+                    time.sleep(POLL)
+    finally:
+        try:
+            if proc and proc.poll() is None:
+                proc.terminate()  # Only our private browser, after the last window disappears.
+                proc.wait(timeout=5)
+        finally:
+            db.local(record).unlink(missing_ok=True)
 
 
 SHORTCUT_SCRIPT = """
@@ -433,34 +443,39 @@ def main():
     parser.add_argument("--with-demo", action="store_true")
     args = parser.parse_args()
     win = Windows()
-    profile = None
     try:
         if args.with_demo and not args.install_start_menu:
             raise ValueError("install mode")
         if args.create_shortcut or args.install_start_menu:
-            profile = checked_override(args.profile_dir) if args.profile_dir else db.local(PROFILES)
+            # Shortcut arguments always defer the archive choice to launch.
+            if args.create_shortcut:
+                db.freeze(workspace.resolve(args.profile_dir or args.create_shortcut))
+                checked_override(args.create_shortcut)
+            else:
+                db.freeze(workspace.Context(db.DEFAULT_DATA, "install"))
+            profile = checked_override(args.profile_dir) if args.profile_dir else db.local(db.DATA/"app_profile")
             profile.mkdir(parents=True, exist_ok=True)
             directory = args.create_shortcut or Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs"
             for scope in (("personal", "fixture") if args.with_demo else (args.scope,)):
                 shortcut(directory, scope, profile, install=args.install_start_menu)
         else:
+            db.freeze(workspace.resolve(args.root or args.profile_dir, isolated=args.instance_key is not None))
             if args.root or args.profile_dir or args.instance_key is not None:
                 if args.scope != "fixture" or (args.instance_key is not None and
                         not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.instance_key)):
                     raise ValueError("test instance")
-                base = CHECKS / ("desktop-" + (args.instance_key or "fixture"))
+                base = db.DATA / "checks" / ("desktop-" + (args.instance_key or "fixture"))
                 profile = checked_override(args.profile_dir or base / "profile")
                 root = checked_override(args.root or base / "fixture")
                 if root == profile or root in profile.parents or profile in root.parents:
                     raise ValueError("overlapping test directories")
             else:
-                profile = db.local(PROFILES / args.scope)
+                profile = db.local(db.DATA / "app_profile" / args.scope)
                 root = db.DEMO if args.scope == "fixture" else db.PERSONAL
-            profile.mkdir(parents=True, exist_ok=True)
             launch(args, root, profile, win)
         return 0
     except Exception as exc:
-        if isinstance(exc, DesktopError):
+        if isinstance(exc, (DesktopError, workspace.Refused)):
             reason = str(exc)
         elif isinstance(exc, sqlite3.Error):
             reason = "无法打开档案数据库或完成数据库操作。"
@@ -469,12 +484,8 @@ def main():
         else:
             reason = "未能完成启动操作，请检查所选目录和参数。"
         message = reason + RECOVERY
-        if profile is not None:
-            try:
-                with db.local(profile / "launcher.log").open("a", encoding="utf-8") as log:
-                    log.write(time.strftime("%Y-%m-%d %H:%M:%S ") + type(exc).__name__ + " " + message + "\n")
-            except (ValueError, OSError):
-                pass
+        if sys.stderr is not None:
+            print(message, file=sys.stderr)
         if not args.no_dialog:
             win.message(None, message, TITLE, 16)
         return 1

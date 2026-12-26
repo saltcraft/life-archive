@@ -280,7 +280,12 @@ class BatchImportTests(unittest.TestCase):
         pending=self.preview([diary,("u.md",CONTRACT["review"]["u.md"].encode())])
         self.assertTrue(pending["responses"][0]["targets"][0]["entry_id"])
         self.commit(dict(self.payload(self.preview([diary])),items=[{"id":"0"}]))
-        result=self.commit(dict(self.payload(pending),responses=[{"id":"r0"}]))
+        confirmation=dict(self.payload(pending),responses=[{"id":"r0"}])
+        with self.assertRaises(batch.BatchError) as caught:
+            self.commit(confirmation)
+        self.assertEqual(caught.exception.detail["code"],"duplicate_changed")
+        self.assertEqual(caught.exception.detail["conflicts"][0]["links"][0]["target_ids"],["F001","F002"])
+        result=self.commit(dict(confirmation,conflict_token=caught.exception.detail["conflict_token"],idempotency_key="reviewed"))
         self.assertIsNone(self.c.execute("SELECT entry_id FROM entry_ai_links WHERE response_id=?",
                                          result["response_ids"]).fetchone()[0])
 
@@ -523,8 +528,17 @@ class BatchImportTests(unittest.TestCase):
         p=self.preview([("demo.txt",b"fixture")])
         with patch.object(batch,"TTL",0):
             with self.assertRaises(ValueError):self.commit(self.payload(p))
-            q=self.preview([("demo.txt",b"fixture")])
+            batch.cleanup(self.tmp)
+        q=self.preview([("demo.txt",b"fixture")])
         self.assertFalse((self.tmp/p["preview_token"]).exists())
-        self.assertTrue((self.tmp/q["preview_token"]).is_dir())
-        server.Application("fixture",self.root)
+        self.assertFalse((self.tmp/q["preview_token"]).exists())
+        with self.assertRaisesRegex(batch.BatchError,"过期"):
+            self.commit(self.payload(p))
+        # Legacy orphan cleanup must still work after moving previews to RAM.
+        (self.tmp/("a"*32)).mkdir(parents=True)
+        from studio.backend import workspace
+        with workspace.own(self.root, "fixture") as lease:
+            server.Application("fixture",self.root).startup_housekeeping(lease)
         self.assertEqual(list(self.tmp.iterdir()),[])
+        with self.assertRaisesRegex(batch.BatchError,"过期"):
+            self.commit(self.payload(q))

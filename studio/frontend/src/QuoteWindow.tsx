@@ -5,12 +5,12 @@ import type {DiscoveryItem} from './entrances/types'
 import type {Entry} from './types/archive'
 import {PaperSelect} from './PaperFields'
 import {enterPaper,exitPaper} from './motion/motionTokens'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 
 import {trimTrailingBlankParagraphs} from './core/paragraphs'
+import {quoteSelection,type Slice} from './core/quoteSelection'
 
 type Paragraph=Entry['paragraphs'][number]
-type Slice={id:string;start:number;end:number;text:string}
 export type CollectedQuote=Extract<DiscoveryItem,{kind:'quote'}>
 type Interval=[number,number,string[]]
 const empty:Interval[]=[]
@@ -21,7 +21,7 @@ function highlights(entry:Entry,items:DiscoveryItem[]){
   const paragraphs=new Map(entry.paragraphs.map(p=>[p.para_id,Array.from(p.text_raw)]))
   for(const q of items){
     if(q.kind!=='quote'||q.entryId!==entry.entry_id||!q.quoteText)continue
-    const start=q.charEnd-Array.from(q.quoteText).length, chars=paragraphs.get(q.paraId)
+    const start=q.charStart, chars=paragraphs.get(q.paraId)
     if(!chars || start<0 || q.charEnd>chars.length || chars.slice(start,q.charEnd).join('')!==q.quoteText)continue
     const spans=ranges.get(q.paraId)??[]
     spans.push([start,q.charEnd,[q.quoteId]]);ranges.set(q.paraId,spans)
@@ -94,9 +94,7 @@ export function QuoteWindow({entry,items,para,activate,confirm,remove,prevEntry,
       if(!first||first!==last||!pane.contains(first)){setSlice(null);return}
       const p=rows.find(p=>p.para_id===first.dataset.paraBody)
       if(!p){setSlice(null);return}
-      const prefix=range.cloneRange();prefix.selectNodeContents(first);prefix.setEnd(range.startContainer,range.startOffset)
-      const text=range.toString(),start=Array.from(prefix.toString()).length,end=start+Array.from(text).length
-      activate(p.para_id);setSlice(text && Array.from(p.text_raw).slice(start,end).join('')===text?{id:p.para_id,start,end,text}:null)
+      activate(p.para_id);setSlice(quoteSelection(range,first,p))
     }
     document.addEventListener('selectionchange',inspect);pane?.addEventListener('pointerup',inspect);pane?.addEventListener('keyup',inspect)
     return ()=>{document.removeEventListener('selectionchange',inspect);pane?.removeEventListener('pointerup',inspect);pane?.removeEventListener('keyup',inspect);pulse.current?.cancel()}

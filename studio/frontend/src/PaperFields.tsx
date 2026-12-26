@@ -1,7 +1,8 @@
+import type {DatePrecision} from './core/displayDate'
 import {FoldChevron} from './PaperControls'
-import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent,type ReactNode} from 'react'
+import {useCallback,useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent,type ReactNode} from 'react'
 import {AnimatePresence,motion,useIsPresent} from 'framer-motion'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 import {EXIT_EASE,PAPER_EASE} from './motion/motionTokens'
 
 function usePopup() {
@@ -91,23 +92,76 @@ function parseDay(s:string){
   const [y,m,d]=s.split('-').map(Number),date=dayAt(y,m-1,d)
   if(y>0 && dateKey(date)===s)return date
 }
-export function PaperDatePicker({label,name,required=false,initialValue=''}:{label:string;name:string;required?:boolean;initialValue?:string}){
+export type FieldError={name:string;message:string;id:string}
+type PickerProps={label:string;name:string;required?:boolean;value?:string;change?:(text:string)=>void;error?:FieldError}
+
+export function invalidField(error?:FieldError){
+  return error?{'aria-invalid':true,'aria-describedby':error.id}:undefined
+}
+
+export function FieldHint({error}:{error?:FieldError}){
+  return error?<p id={error.id} className="field-error" role="alert">{error.message}</p>:null
+}
+
+// Keep the pickers' calendar validity and native patterns, but never ask the UA to display a bubble.
+export function useFieldError(){
+  const id=useId()
+  const [error,setError]=useState<FieldError>()
+  function validate(form:HTMLFormElement,required:Record<string,string>={}){
+    for(const field of form.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('input[name]:enabled,textarea[name]:enabled')){
+      const name=field.name
+      let message=required[name]
+      if(field.validity.valid && (!message||field.value.trim()))continue
+      if(name.startsWith('date')){
+        message=field.placeholder==='YYYY'?'请填写四位篇目年份（如 2026）。':
+          field.placeholder==='YYYY-MM'?'请填写有效的篇目年月（YYYY-MM）。':'请填写有效的篇目日期（YYYY-MM-DD）。'
+        const row=field.closest<HTMLElement>('[data-entry-number]')
+        if(row)message='第 '+row.dataset.entryNumber+' 篇 · '+message
+      }
+      setError({name,id,message:message||'请核对这一项。'})
+      field.focus({preventScroll:true})
+      field.scrollIntoView({block:'center',behavior:'instant'})
+      return false
+    }
+    setError(undefined)
+    return true
+  }
+  const clear=useCallback((name?:string)=>setError(old=>!name||old?.name===name?undefined:old),[])
+  return {validate,clear,
+    at:(name:string)=>error?.name===name?error:undefined}
+}
+
+export function EntryDateField({name,precision,value,change,error}:{
+  name:string;precision:DatePrecision;value:string;change:(value:string)=>void;error?:FieldError
+}){
+  const props={name,label:'篇目日期',required:true,value,change,error}
+  return <>
+    {precision==='exact'?<PaperDatePicker {...props}/>:precision==='month'?<PaperMonthPicker {...props}/>:
+      precision==='year'&&<label>篇目年份<input {...invalidField(error)} name={name} required pattern="(?!0000)[0-9]{4}" placeholder="YYYY"
+        value={value} onChange={e=>change(e.target.value)}/></label>}
+    <FieldHint error={error}/>
+  </>
+}
+
+export function PaperDatePicker({label,name,required=false,value:controlled,change,error}:PickerProps){
   const popup=usePopup(), id=useId(), today=dateKey(new Date()), input=useRef<HTMLInputElement>(null)
-  const [value,setValue]=useState(initialValue),[cursor,setCursor]=useState(new Date()),[direction,direct]=useState(1)
+  const [local,setLocal]=useState('')
+  const value=controlled??local,setValue=change??setLocal
+  const [cursor,setCursor]=useState(new Date()),[direction,direct]=useState(1)
   const grid=useRef<HTMLDivElement>(null),reduced=useReducedMotionPreference()
   const year=cursor.getFullYear(),month=cursor.getMonth(),days=dayAt(year,month+1,0).getDate()
   const [yearDraft,setYearDraft]=useState(String(year))
   useEffect(()=>setYearDraft(String(year)),[year])
-  function update(text:string){setValue(text);input.current?.setCustomValidity(text && !parseDay(text)?'请输入有效的 YYYY-MM-DD 日期':'')}
+  useLayoutEffect(()=>input.current?.setCustomValidity(value && !parseDay(value)?'请输入有效的 YYYY-MM-DD 日期':''),[value])
   function navigate(d:Date){if(d.getFullYear()<1||d.getFullYear()>9999)return;direct(+d>=+cursor?1:-1);setCursor(d)}
   function jump(y:number,m:number){navigate(dayAt(y,m,Math.min(cursor.getDate(),dayAt(y,m+1,0).getDate())))}
-  function select(text:string){update(text);popup.close()}
+  function select(text:string){setValue(text);popup.close()}
   useLayoutEffect(()=>{if(popup.open)grid.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus({preventScroll:true})},[popup.open])
   return <div className="paper-field date-field" ref={popup.root} onKeyDown={e=>{
     if(e.key==='Escape' && popup.open){e.preventDefault();e.stopPropagation();popup.close()}
   }}><label htmlFor={id}>{label}</label><div className="date-line">
-    <input id={id} ref={input} name={name} required={required} placeholder="YYYY-MM-DD" value={value} autoComplete="off"
-      onChange={e=>update(e.target.value)}/><button type="button" ref={popup.trigger} aria-label={'打开'+label+'日历'} aria-expanded={popup.open}
+    <input {...invalidField(error)} id={id} ref={input} name={name} required={required} placeholder="YYYY-MM-DD" value={value} autoComplete="off"
+      onChange={e=>setValue(e.target.value)}/><button type="button" ref={popup.trigger} aria-label={'打开'+label+'日历'} aria-expanded={popup.open}
       onClick={()=>{if(popup.open)popup.close();else{setCursor(parseDay(value)??new Date());popup.show()}}}>日历<FoldChevron/></button></div>
     <Popup popup={popup}><div role="group" aria-label={label+'日历'} className="calendar">
       <div className="calendar-nav"><button type="button" aria-label="上个月" onClick={()=>jump(year,month-1)}>‹</button>
@@ -135,9 +189,11 @@ export function PaperDatePicker({label,name,required=false,initialValue=''}:{lab
     </div></Popup></div>
 }
 
-export function PaperMonthPicker({label,name,required=false,initialValue=''}:{label:string;name:string;required?:boolean;initialValue?:string}){
+export function PaperMonthPicker({label,name,required=false,value:controlled,change,error}:PickerProps){
   const popup=usePopup(),id=useId(),today=dateKey(new Date()).slice(0,7)
-  const [value,setValue]=useState(initialValue),[year,setYear]=useState(new Date().getFullYear()),[draft,setDraft]=useState('')
+  const [local,setLocal]=useState('')
+  const value=controlled??local,setValue=change??setLocal
+  const [year,setYear]=useState(new Date().getFullYear()),[draft,setDraft]=useState('')
   const [direction,setDirection]=useState(1),reduced=useReducedMotionPreference()
   function jump(next:number){
     if(!Number.isInteger(next)||next<1||next>9999){setDraft(String(year));return}
@@ -147,7 +203,7 @@ export function PaperMonthPicker({label,name,required=false,initialValue=''}:{la
   return <div className="paper-field date-field" ref={popup.root} onKeyDown={e=>{
     if(e.key==='Escape'&&popup.open){e.preventDefault();e.stopPropagation();popup.close()}
   }}><label htmlFor={id}>{label}</label><div className="date-line">
-    <input id={id} name={name} value={value} onChange={e=>setValue(e.target.value)} required={required} placeholder="YYYY-MM"
+    <input {...invalidField(error)} id={id} name={name} value={value} onChange={e=>setValue(e.target.value)} required={required} placeholder="YYYY-MM"
       pattern="(?!0000)[0-9]{4}-(0[1-9]|1[0-2])" title="YYYY-MM"/>
     <button type="button" ref={popup.trigger} aria-label="选择年月" aria-expanded={popup.open}
       onClick={()=>{if(popup.open)popup.close();else{jump(Number(value.slice(0,4))||Number(today.slice(0,4)));popup.show()}}}>年月<FoldChevron/></button></div>

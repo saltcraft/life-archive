@@ -1,6 +1,6 @@
 """Offline human-readable archives and restorable SQLite snapshots."""
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 import json
 from pathlib import Path
@@ -10,6 +10,18 @@ from urllib.parse import quote
 from . import backup_restore as backup, db, notion_import
 
 build_backup_zip = backup.export_backup_zip
+
+
+def quote_date(value):
+    # Require a zoned instant. A bare date or local wall time has no known offset.
+    if not isinstance(value, str) or not re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-5][0-9])", value):
+        return ""
+    try:
+        beijing = datetime.fromisoformat(value).astimezone(timezone(timedelta(hours=8)))
+    except (ValueError, OverflowError):
+        return ""
+    return " · 摘于 " + beijing.date().isoformat()
 
 
 def component(value):
@@ -173,7 +185,8 @@ def build_readable_zip(root, zip_path):
                         fields['body_image_lines'].append([len(body),marker])
                         body.append(marker)
                     for q in quotes_by_paragraph[p["para_id"]]:
-                        quotes.append(f"{e['entry_date'] or '日期未详'} · [{eid}]({quote(ep[eid])}) · 第 {p['seq_no']} 段\n\n"+q["quote_text"])
+                        quotes.append(f"{e['entry_date'] or '日期未详'} · [{eid}]({quote(ep[eid])}) · 第 {p['seq_no']} 段"
+                                      + quote_date(q["created_at"]) + "\n\n" + q["quote_text"])
                         counts["quotes"]+=1
                 put(ep[eid],front(fields)+"\n\n".join(heading)+"\n\n"+"\n".join(body))
             put("quotes.md","\n\n".join(quotes))

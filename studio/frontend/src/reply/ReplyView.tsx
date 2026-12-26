@@ -4,7 +4,7 @@ import type { Block, Reply } from '../types/archive'
 
 import {motion,useIsPresent} from 'framer-motion'
 import {enterPaper,exitPaper} from '../motion/motionTokens'
-import {useReducedMotionPreference} from '../entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from '../entrances/stage/paperMotion'
 import {DelayedStatus} from '../PaperControls'
 
 import {capture,restore,type ReadingMark} from '../core/navigation'

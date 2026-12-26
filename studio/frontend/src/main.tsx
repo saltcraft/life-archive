@@ -1,11 +1,12 @@
+import {useIntake} from './core/intake'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion'
 import { createRoot } from 'react-dom/client'
 import { LocalDemoAdapter } from './api/localDemoAdapter'
 import { HttpAdapter } from './api/httpAdapter'
 import {anchorEncounter,clueKey,emptyEncounter,encounterPool,findClue,photoKey,stepEncounter,syncEncounter,type Encounter} from './core/encounter'
-import { SilentStage } from './entrances/scheme-a/SilentStage'
-import { openCover, turnPaper, useReducedMotionPreference } from './entrances/scheme-a/paperMotion'
+import { SilentStage } from './entrances/stage/SilentStage'
+import { openCover, turnPaper, useReducedMotionPreference } from './entrances/stage/paperMotion'
 import type { DiscoveryItem } from './entrances/types'
 import { Reader, fonts } from './reader/Reader'
 import { ReplyView } from './reply/ReplyView'
@@ -89,6 +90,7 @@ function RestingCover({count,read,collect,photos,pick}:{count:number;read:()=>vo
 }
 
 function Studio() {
+  const intake=useIntake()
   const studio = useRef<HTMLDivElement>(null)
   const {page, open, replace, reset, back, markVisibility} = usePage(studio)
   const captionTone = page.kind==='stage' ? 'stage' : page.kind==='reply' ? 'reply' : 'paper'
@@ -311,19 +313,26 @@ function Studio() {
     if(clueId){wantedClue.current=clueId}
     setAttempt(n=>n+1)
   }
+  function refreshAfterQuote(){
+    // An earlier curation refresh may still have an outstanding cover target.
+    wantedClue.current=undefined
+    refreshPool()
+  }
   function archiveChanged(op:ArchiveOperation){
     markVisibility(op.item.kind,op.item.id,op.action==='restore')
     if(op.item.kind==='entry' && op.action!=='restore'){
+      intake.dropResponse(op.item.id)
       entryMarks.current.delete(op.item.id)
       for(const [id,record] of replyMarks.current)if(record.entry===op.item.id)replyMarks.current.delete(id)
     }
     refreshPool()
   }
   async function resetFixture(){
-    if(session?.scope!=='fixture'||!confirmReset||busy)return
+    if(session?.scope!=='fixture'||!confirmReset||busy||intake.saving)return
     setBusy(true)
     try{
       await api.resetFixture()
+      intake.clear()
       entryMarks.current.clear();replyMarks.current.clear();setRetainedEntry(null);setQuery('');setMonth('')
       setStageEdition(n=>n+1)
       firstDraw.current=true
@@ -367,10 +376,11 @@ function Studio() {
     {page.kind==='albums' && <RouteLayer key="albums"><PhotoGallery archiveChanged={archiveChanged} api={api} items={items} open={enterPhoto} returnPlace={galleryReturn}
       editing={session?.writable?{changed:refreshPool,notify,initialOpen:page.importOnOpen}:undefined}/></RouteLayer>}
     {page.kind==='photo' && <RouteLayer key="photo"><PhotoView api={api} page={page} replace={replace} read={readFrom}/></RouteLayer>}
-    {page.kind==='curate' && session?.writable && <RouteLayer key="curate"><Curation initialSection={page.initialSection} api={api} items={items} changed={refreshPool} notify={notify}/></RouteLayer>}</AnimatePresence>
+    {page.kind==='curate' && session?.writable && <RouteLayer key="curate"><Curation intake={intake} font={font} initialSection={page.initialSection} api={api} items={items} changed={refreshPool} notify={notify}/></RouteLayer>}</AnimatePresence>
     <PaperDialog open={quick} className="command-panel" title="快速查阅" onDismiss={()=>setQuick(false)} onClosed={()=>setPaletteReady(false)}>
       {paletteReady && <Palette go={go} read={readFrom}/>}<button onClick={()=>setQuick(false)}>关闭</button></PaperDialog>
     <AnimatePresence>{readerId && <Reader gentle={!!entryVia} items={items} reduced={reduced} key={readerId} returnLabel={innerReturn} api={api} id={readerId} font={font} covered={page.kind==='reply'} departing={!backstage} resume={page.kind==='entry' && page.para?{para:page.para,offset:0,scroll:0}:resume?entryMarks.current.get(readerId):undefined}
+      quoting={session?.writable===true?{changed:refreshAfterQuote,notify}:undefined}
       remember={mark => {if(resume && page.kind==='entry')entryMarks.current.set(page.entry,mark)}}
       onReply={(id,from) => {focus.current.reply=from; open({kind:'reply',entry:readerId,reply:id})}} back={leaveArticle}/>}</AnimatePresence>
     <AnimatePresence>{page.kind==='reply' && <ReplyView key={page.reply} resume={resume?replyMarks.current.get(page.reply)?.mark:undefined} remember={mark=>{if(resume)replyMarks.current.set(page.reply,{entry:page.entry,mark})}} id={page.reply} api={api} back={back} backLabel={page.entry?'返回正文':'返回查阅'}/>}</AnimatePresence>
@@ -386,7 +396,7 @@ function Studio() {
       <p className="reading-hint">阅读正文时，静置 7 秒或按 F 进入留白。移动鼠标或滚动即可唤回。</p>
       {session?.scope==='fixture' && <div className="reset-fixture"><PanelSwap identity={String(confirmReset)}>
         {confirmReset?<div role="group" aria-label="确认重置虚构演练集"><p>恢复初始演练集会清除新增条目、照片登记与整理结果。已选图片的只读副本及阅读偏好会保留。</p>
-          <button disabled={busy} onClick={()=>askReset(false)}>取消</button><button disabled={busy} onClick={resetFixture}>确认重置</button></div>:
+          <button disabled={busy} onClick={()=>askReset(false)}>取消</button><button disabled={busy||intake.saving} onClick={resetFixture}>确认重置</button></div>:
           <button onClick={()=>askReset(true)}>重置虚构演练集</button>}</PanelSwap>
       </div>}
       {session?.writable && <Disclosure className="archive-bin" label="暂存箱（已移出）"><BinList api={api} changed={archiveChanged} notify={notify}/></Disclosure>}
@@ -399,6 +409,15 @@ function Studio() {
       </Disclosure>}
       {message && <p role="status">{message}{!prefsReady && <button onClick={()=>setAttempt(n=>n+1)}>重试读取设置</button>}</p>}
     </div>}</PaperDialog>
+    <PaperDialog className="archive-confirm" title="离开前确认" open={intake.closeGuard.prompt!==undefined}
+      onDismiss={()=>intake.closeGuard.answer(false)}>
+      <h2>离开前确认</h2>
+      <p>尚有未收纳的日记、历史回应或未完成的批量导入。关闭后将丢失这些内容。</p>
+      <div className="archive-choices">
+        <button type="button" onClick={()=>intake.closeGuard.answer(true)}>放弃并关闭</button>
+        <button type="button" className="continue-editing" ref={el=>{if(el)el.autofocus=true}} onClick={()=>intake.closeGuard.answer(false)}>继续编辑</button>
+      </div>
+    </PaperDialog>
     {storage.writeFailed && <p className="storage-warning" role="alert" data-storage-degraded={storage.reason}>{storage.reason==='quota'?'当前浏览器本地存储空间已满':'当前浏览器限制本地写入'}，修改仅本次打开有效、刷新后会丢失，请勿在此存放真实日记。</p>}
     <SaveToast notice={notice} close={clearNotice} host={settingsOpen?settings.current:null}/>
     </TrashControls>
@@ -406,7 +425,11 @@ function Studio() {
 }
 declare global {
   interface Window {
+    chrome?:{webview?:Pick<MessagePort,'addEventListener'|'removeEventListener'>}
     pywebview?: {api?: {set_caption_tone?: (tone: 'stage' | 'paper' | 'reply') => Promise<boolean>
+      set_dirty?:(dirty:boolean,seq:number)=>Promise<boolean>
+      close_prompt_ack:(token:number)=>Promise<boolean>
+      close_prompt_result:(token:number,leave:boolean)=>Promise<boolean>
       toggle_fullscreen?: () => Promise<boolean>}}
   }
 }

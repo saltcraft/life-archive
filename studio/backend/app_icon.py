@@ -7,7 +7,6 @@ from PIL import Image
 
 from . import db
 
-DEFAULT = db.DATA / "app_profile" / "LifeArchive.ico"
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 SOURCE = db.PROJECT / "studio/assets/app_icon.png"
 
@@ -33,7 +32,13 @@ def png_bytes():
     return out.getvalue()
 
 
-def write_icon(path=DEFAULT):
+def default_path():
+    return db.DATA / "app_profile" / "LifeArchive.ico"
+
+
+def write_icon(path=None):
+    if path is None:
+        path = default_path()
     path = db.local(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = ico_bytes()

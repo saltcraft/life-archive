@@ -5,6 +5,7 @@ import { displayEntryDate, displayEntryTitle, storedEntryTitle } from '../core/d
 import { capture, restore, type ReadingMark } from '../core/navigation'
 
 import { ReadingMargins } from './ReadingMargins'
+import { ReaderQuote, type Quoting } from './ReaderQuote'
 import type { DiscoveryItem } from '../entrances/types'
 
 import {motion,useIsPresent} from 'framer-motion'
@@ -15,7 +16,7 @@ import {trimTrailingBlankParagraphs} from '../core/paragraphs'
 
 export const fonts = ['华文中宋 · 温润','宋体 · 雅致','思源宋体 · 纤雅','华文仿宋 · 清癯']
 
-function paragraphText(text: string) {
+export function paragraphText(text: string) {
   const parts = text.split(/(—{8,})/)
   return parts.map((part, index) => index % 2 === 1
     ? <span key={index} className="prose-rule" data-leading={index === 1 && !parts[0] || undefined}
@@ -23,7 +24,8 @@ function paragraphText(text: string) {
     : part || null)
 }
 
-export function Reader({gentle,id, api, covered, departing, font, resume, remember, onReply, back, returnLabel, items, reduced}: {
+export function Reader({gentle,id, api, covered, departing, font, resume, remember, onReply, back, returnLabel, items, reduced, quoting}: {
+  quoting?:Quoting
   gentle:boolean; items:DiscoveryItem[]; reduced:boolean;
   returnLabel?:string; id: string; api: DataAdapter; covered: boolean; departing: boolean; font: number; resume?: ReadingMark
   remember: (mark: ReadingMark) => void; onReply: (id: string, focus: string) => void; back: () => void
@@ -70,6 +72,8 @@ export function Reader({gentle,id, api, covered, departing, font, resume, rememb
     onScroll={record} onWheel={() => {moved.current=true}} onTouchMove={() => {moved.current=true}}>
     {entry && <ReadingMargins pane={pane} entry={entry} items={items} active={present && !covered && !departing} reduced={reduced} onReply={link ? ()=>{record();onReply(link,'reply-spine')} : undefined}/>}
     <div ref={bar} className="progress" aria-hidden="true"/>
+    {entry && quoting && present && !covered && !departing &&
+      <ReaderQuote pane={pane} entry={entry} items={items} api={api} reduced={reduced} {...quoting}/>}
     <article className="reading-sheet">
       <i className="reader-edge" aria-hidden="true"/>
       <motion.div className="reading-content" initial={!gentle||reduced?false:{y:12}} animate={{y:0}}

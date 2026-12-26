@@ -236,15 +236,17 @@ async function exercise(browser,url,size,reduced,probe){
     await checkWidth()
     phase='提醒'
     await btn('整理').click()
-    for(const [label,action] of [['未摘句','暂不摘句'],['未关联回应','暂不关联']]){
-      await page.getByRole('radio',{name:label,exact:true}).check()
+    for(const [label,action] of [['待摘句','暂不摘句'],['未关联回应','暂不关联']]){
+      await page.getByRole('tab',{name:label,exact:true}).click()
+      const count=await page.locator('.reminder-row').count()
       const row=page.locator('.reminder-row').first(),act=row.getByRole('button',{name:action,exact:true})
       await page.mouse.move(1,1)
       await until(([touch])=>{const el=document.querySelector('.reminder-action');return el&&Number(getComputedStyle(el).opacity)===(touch?1:0)},[touch])
       await row.hover();await act.click()
-      await has('.save-toast');await page.getByRole('radio',{name:'暂不处理',exact:true}).check()
-      await btn('恢复提醒').first().click();await absent('.reminder-row');await page.getByText(/随时可以恢复提醒/).waitFor()
-      await page.getByRole('radio',{name:'待整理',exact:true}).check()
+      await has('.save-toast');await btn('暂不处理（1）').click()
+      await btn('恢复提醒').first().click();await absent('.reminder-aside')
+      await page.getByText(/已恢复提醒/).first().waitFor()
+      assert.equal(await page.locator('.reminder-row').count(),count)
     }
     phase='长篇与日历'
     await btn('收日记').click()
@@ -282,6 +284,8 @@ async function exercise(browser,url,size,reduced,probe){
     assert.equal(await btn('移出此句').count(),2)
     await btn('移出此句').first().click();await btn('取消').click();await absent('.archive-confirm[open]')
     await btn('移出此句').first().click();await btn('确认移出').click();await absent('.archive-confirm[open]')
+    // The dialog can close before discovery refreshes and the old row exits.
+    await until(()=>document.querySelectorAll('.collected-list article').length===2)
     await page.locator('.collected-list article').first().hover()
     await page.locator('.collected-list button').first().click();await btn('确认移出').click();await absent('.archive-confirm[open]')
     await until(()=>document.querySelectorAll('.collected-list article').length===1)
@@ -501,7 +505,8 @@ async function coldStart(browser,url){
     await page.getByText('已收纳 1 篇手稿，等你亲手摘下一句。').waitFor()
     await page.unroute(emptyPool);await page.reload()
     await button('去挑选第一句 →').click()
-    await button('选择篇目').click();await page.getByRole('option').last().click()
+    await button('选择篇目').click()
+    await page.getByRole('option',{name:/虚构测试资料/}).click()
     await page.locator('[data-para-body]').first().evaluate(el=>{
       const r=document.createRange();r.selectNodeContents(el);getSelection().removeAllRanges();getSelection().addRange(r)
     })
@@ -703,7 +708,7 @@ async function coverReturns(page) {
   }
 }
 
-module.exports={withFixture}
+module.exports={withFixture,entryWithReply}
 if(require.main===module)withFixture(async(browser,url,probe)=>{
   const page=await browser.newPage()
   try {

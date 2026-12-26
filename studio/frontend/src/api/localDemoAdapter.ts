@@ -1,4 +1,4 @@
-import {prepare,bodyKey,titleKey,validateChoice,type Confirmation,type Result} from '../core/batchImport'
+import {BatchError,canonical,recheck,validateConfirmation,prepare,bodyKey,titleKey,validateChoice,type Confirmation,type Result} from '../core/batchImport'
 import {exportReadable,sha256Hex} from '../core/exportReadable'
 import {storedEntryTitle} from '../core/displayDate'
 import {defaultReadingPrefs as defaults,validReadingPrefs} from './adapter'
@@ -8,7 +8,7 @@ import type {Entry, Reply, Session} from '../types/archive'
 
 type Diary = Omit<Entry,'photos'|'links'|'paragraphs'> & {created_at?:string;source_id?:string}
 type Paragraph = Entry['paragraphs'][number] & {entry_id:string; seq_no:number}
-type Quote = {entry_id:string; quote_id:string; para_id:string; char_start:number; char_end:number; quote_text:string; status:string; weight_override?:number}
+type Quote = {entry_id:string; quote_id:string; para_id:string; char_start:number; char_end:number; quote_text:string; status:string; weight_override?:number; created_at?:string}
 type Print = {photo_id:string;orig_source_id?:string; width:number; height:number; url:string; has_inner_margin:number; taken_date_raw:string|null; date_precision:string; caption_raw:string|null}
 type Link = Entry['links'][number] & {entry_id:string|null}
 type Placement = {entry_id:string; photo_id:string; placement:string; anchor_para_id?:string; confirmed_by_user:number; link_id:string}
@@ -124,8 +124,9 @@ export class LocalDemoAdapter implements DataAdapter {
       if(!this.volatile.has(this.key))this.state=this.loadState(this.state)
       return operation()
     }
-    // File origins may expose Web Locks but deny requests. Fall back only before
-    // the callback starts, so a failed mutation is never inadvertently replayed.
+    // Without Web Locks (including denied file origins), a synchronous read/check/write
+    // is exclusive only within this page. Two tabs cannot be serialized in that case.
+    // Never retry an operation that already entered the lock callback.
     let started=false
     try{
       if(navigator.locks)return await navigator.locks.request(this.key,()=>{started=true;return run()})
@@ -179,7 +180,8 @@ export class LocalDemoAdapter implements DataAdapter {
     const quotes:DiscoveryItem[]=this.confirmed().map(q=>{
       const entry=required(entries.find(e=>e.entry_id===q.entry_id))
       return {kind:'quote',entryId:q.entry_id,quoteId:q.quote_id,
-      paraId:q.para_id,quoteText:q.quote_text,charEnd:q.char_end,entryCount:entries.length,weightOverride:q.weight_override??1,
+      paraId:q.para_id,quoteText:q.quote_text,charStart:q.char_start,charEnd:q.char_end,createdAt:q.created_at,
+      entryCount:entries.length,weightOverride:q.weight_override??1,
       linked:this.linked(q.entry_id).some(l=>l.link_status==='linked'),datePrecision:entry.date_precision,entryDate:entry.entry_date}
     })
     const photos:DiscoveryItem[]=this.prints().flatMap(p=>{
@@ -251,6 +253,8 @@ export class LocalDemoAdapter implements DataAdapter {
     const s=structuredClone(this.state)
     const entryId=String(p.entry_id??'')
     const checkEntry=(id:string)=>valid(this.diaries().some(e=>e.entry_id===id))
+    const confirmedAt=(entry:string,para:string,start:number,end:number)=>s.quotes.find(q=>
+      q.status==='user_confirmed' && q.entry_id===entry && q.para_id===para && q.char_start===start && q.char_end===end)
     let id:string
     switch(p.kind){
       case 'entry': {
@@ -280,8 +284,11 @@ export class LocalDemoAdapter implements DataAdapter {
         const para=required(s.paragraphs.find(v=>v.para_id===p.para_id && v.entry_id===entryId))
         const chars=Array.from(para.text_raw),a=Number(p.char_start),b=Number(p.char_end)
         valid(Number.isInteger(a)&&Number.isInteger(b)&&a>=0&&a<b&&b<=chars.length)
+        const existing=confirmedAt(entryId,para.para_id,a,b)
+        if(existing){id=existing.quote_id;break}
         id=this.allocate(s,'FQ',s.quotes.map(q=>q.quote_id),3)
-        s.quotes.push({entry_id:entryId,quote_id:id,para_id:para.para_id,char_start:a,char_end:b,quote_text:chars.slice(a,b).join(''),status:'user_confirmed'})
+        s.quotes.push({entry_id:entryId,quote_id:id,para_id:para.para_id,char_start:a,char_end:b,
+          quote_text:chars.slice(a,b).join(''),status:'user_confirmed',created_at:new Date().toISOString()})
         break
       }
       case 'archive_quote': {
@@ -290,7 +297,10 @@ export class LocalDemoAdapter implements DataAdapter {
       }
       case 'confirm_quote': {
         const q=required(s.quotes.find(q=>q.quote_id===p.quote_id))
-        checkEntry(q.entry_id);valid(q.status!=='archived');q.status='user_confirmed';id=q.quote_id;break
+        checkEntry(q.entry_id);valid(q.status!=='archived')
+        const existing=confirmedAt(q.entry_id,q.para_id,q.char_start,q.char_end)
+        if(existing){id=existing.quote_id;break}
+        q.status='user_confirmed';q.created_at=new Date().toISOString();id=q.quote_id;break
       }
       case 'response': {
         valid(Array.isArray(p.entry_ids)&&p.entry_ids.length && typeof p.title_raw==='string' && Array.isArray(p.blocks) && p.blocks.length)
@@ -333,6 +343,12 @@ export class LocalDemoAdapter implements DataAdapter {
   private staged?:Awaited<ReturnType<typeof prepare>> & {expires:number}
   private batchIndex(s:State){
     const seen=new Map<string,string>(),titles=new Map<string,string>(),ambiguous=new Set<string>()
+    const entryHits=new Map<string,string[]>(),replyHits=new Map<string,string[]>()
+    for(const reply of s.ai_responses){
+      const sig=canonical(reply.blocks)
+      if(!replyHits.has(sig))replyHits.set(sig,[])
+      replyHits.get(sig)!.push(reply.response_id)
+    }
     const paragraphs=new Map<string,Paragraph[]>()
     for(const p of s.paragraphs){
       if(!paragraphs.has(p.entry_id))paragraphs.set(p.entry_id,[])
@@ -343,36 +359,45 @@ export class LocalDemoAdapter implements DataAdapter {
     for(const e of active.sort((a,b)=>a.entry_id<b.entry_id?-1:a.entry_id>b.entry_id?1:0)){
       const lines=(paragraphs.get(e.entry_id)??[]).sort((a,b)=>a.seq_no-b.seq_no)
       const sig=bodyKey(lines.map(p=>p.text_raw))
+      if(!entryHits.has(sig))entryHits.set(sig,[])
+      entryHits.get(sig)!.push(e.entry_id)
       if(seen.has(sig))ambiguous.add(sig)
       else seen.set(sig,e.entry_id)
       const title=titleKey(e.title_raw),key=JSON.stringify([e.entry_date,title])
       if(e.entry_date && title && !titles.has(key))titles.set(key,e.entry_id)
     }
-    return {seen,titles,ambiguous}
+    return {seen,titles,ambiguous,entryHits,replyHits}
   }
   async previewBatch(files:File[]){
     if(!this.volatile.has(this.key))this.state=this.loadState(this.state)
-    const {seen,titles,ambiguous}=this.batchIndex(this.state)
-    const batch=await prepare(files,seen,titles,readPhoto,this.state.ai_responses,ambiguous)
+    const {seen,titles,entryHits}=this.batchIndex(this.state)
+    const batch=await prepare(files,seen,titles,readPhoto,this.state.ai_responses,entryHits)
     this.staged={...batch,expires:Date.now()+900000}
-    return batch.preview
+    return structuredClone(batch.preview)
+  }
+  async cancelBatch(token:string){
+    if(this.staged?.preview.preview_token===token)this.staged=undefined
   }
   async commitBatch(payload:Confirmation){
+    payload=structuredClone(payload)
+    validateConfirmation(payload)
     const fingerprint=await sha256Hex(new TextEncoder().encode(JSON.stringify(payload)))
     return this.edit(()=>{
       const s=structuredClone(this.state),key=payload.idempotency_key
-      valid(typeof key==='string' && key.length && key.length<=200)
+      valid(typeof key==='string' && key.length && Array.from(key).length<=200)
       const prior=s.receipts[key]
       if(prior){
-        valid(!prior.retired && 'batchResult' in prior && prior.signature===fingerprint)
+        if(prior.retired || !('batchResult' in prior) || prior.signature!==fingerprint)
+          throw new BatchError(409,'idempotency_conflict','提交编号已用于另一份确认，请重新核对')
         return prior.batchResult
       }
       const stage=this.staged
       const responses=payload.responses??[]
-      valid(new Set(responses.map(r=>r.id)).size===responses.length)
+      if(!stage || stage.expires<=Date.now() || stage.preview.preview_token!==payload.preview_token)
+        throw new BatchError(410,'preview_expired','预览已过期，请重新校验原批次')
+      const {entryHits,replyHits}=this.batchIndex(s)
+      recheck(stage,payload,entryHits,replyHits)
       const mapped=new Map<string,string>()
-      valid(stage && stage.expires>Date.now() && stage.preview.preview_token===payload.preview_token &&
-        (payload.items.length || responses.length) && new Set(payload.items.map(c=>c.id)).size===payload.items.length)
       const entry_ids:string[]=[],photo_ids:string[]=[]
       for(const change of payload.items){
         const index=Number(change.id),document=stage.documents[index],item=stage.preview.items[index]
@@ -401,7 +426,7 @@ export class LocalDemoAdapter implements DataAdapter {
       for(const choice of responses){
         const i=stage.preview.responses.findIndex(r=>r.id===choice.id),reply=stage.preview.responses[i]
         const response_date=choice.response_date===undefined?reply?.response_date:choice.response_date
-        valid(reply && typeof response_date==='string' && response_date.length<=200)
+        valid(reply && typeof response_date==='string' && Array.from(response_date).length<=200)
         const response_id=this.allocate(s,'FA',s.ai_responses.map(r=>r.response_id),2),source_id=response_id+'-source'
         ;(s.sources??=[]).push({source_id,kind:'markdown_import',sha256:fingerprint})
         s.ai_responses.push({response_id,source_id,title_raw:reply.title_raw,response_date,blocks:stage.replyBlocks[i]})

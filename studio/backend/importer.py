@@ -99,12 +99,23 @@ def add_entry(c, p, key, stamp, *, source_kind="manual_entry"):
     c.execute("INSERT INTO entry_ai_links VALUES(?,?,NULL,'unverified',NULL)", (key+"-status",key))
 
 
+def confirmed_at(c, p):
+    row = c.execute("""SELECT quote_id FROM quotes WHERE status='user_confirmed'
+                       AND entry_id=? AND para_id=? AND char_start=? AND char_end=?""",
+                    (p["entry_id"], p["para_id"], p["char_start"], p["char_end"])).fetchone()
+    return row[0] if row else None
+
+
 def add_quote(c, p, key, stamp):
     require_active(c,"entry",p["entry_id"])
     row = c.execute("SELECT text_raw FROM paragraphs WHERE entry_id=? AND para_id=?", (p["entry_id"],p["para_id"])).fetchone()
     a,b = p["char_start"],p["char_end"]
     if not row or type(a) != int or type(b) != int or not 0 <= a < b <= len(row[0]):
         raise ValueError("quote location")
+    if p["status"] == "user_confirmed":
+        existing = confirmed_at(c, p)
+        if existing:
+            return existing
     c.execute("INSERT INTO quotes VALUES(?,?,?,?,?,?,?,NULL,?)",
               (key,p["entry_id"],p["para_id"],a,b,row[0][a:b],p["status"],stamp))
 
@@ -158,8 +169,15 @@ def photo_link(c, p, key, stamp):
 
 
 def confirm_quote(c, p, key, stamp):
-    if c.execute("UPDATE quotes SET status='user_confirmed' WHERE quote_id=? AND status!='archived' AND entry_id IN (SELECT entry_id FROM entries WHERE deleted_at IS NULL)", (p["quote_id"],)).rowcount != 1:
+    row = c.execute("""SELECT * FROM quotes WHERE quote_id=? AND status!='archived'
+                       AND entry_id IN (SELECT entry_id FROM entries WHERE deleted_at IS NULL)""",
+                    (p["quote_id"],)).fetchone()
+    if not row:
         raise ValueError("quote")
+    existing = confirmed_at(c, row)
+    if existing:
+        return existing
+    c.execute("UPDATE quotes SET status='user_confirmed', created_at=? WHERE quote_id=?", (stamp, p["quote_id"]))
     return p["quote_id"]
 
 

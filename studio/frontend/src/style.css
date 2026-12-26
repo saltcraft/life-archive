@@ -3,7 +3,8 @@
 @source not inline("transition");
 :root{--paper:#f6f4ef;--reading:#faf8f3;--ink:#1b211e;--muted:#646f69;--green:#1f4e3d;--rule:rgba(27,33,30,.14);font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--ink);background:var(--paper);font-synthesis:weight}
 *{box-sizing:border-box}body{margin:0}button{font:inherit;cursor:pointer;color:inherit}.studio[data-input=pointer] :focus{outline:none}
-.studio[data-input=keyboard] :is(button,input,select,textarea,summary,[href]):focus-visible{outline:2px solid var(--green);outline-offset:4px}
+.studio[data-input] :is(textarea,input:not([type=checkbox],[type=radio],[type=file],[type=range])):focus{border-color:#6b8875;outline:none}
+.studio[data-input=keyboard] :is(button,input[type=checkbox],input[type=radio],input[type=file],input[type=range],select,summary,[href]):focus-visible{outline:2px solid var(--green);outline-offset:4px}
 .studio{height:100dvh;overflow:clip;isolation:isolate}.masthead{position:relative;z-index:3;height:66px;display:flex;align-items:center;gap:1.6rem;padding:0 clamp(20px,5vw,88px);border-bottom:1px solid var(--rule);background:var(--paper)}
 .signature{display:flex;align-items:center;gap:12px;font:23px Georgia,serif;color:var(--green);letter-spacing:-.04em;white-space:nowrap}
 .book-symbol{position:relative;width:19px;height:22px;display:inline-block}.book-symbol i{position:absolute;inset:0 5px 0 0;border:1px solid var(--green);border-radius:1px;transform:skewY(-8deg);background:var(--paper)}.book-symbol i:nth-child(2){translate:3px -1px}.book-symbol i:last-child{translate:6px -2px;background:var(--green)}
@@ -98,6 +99,10 @@ h1{font-size:clamp(31px,4vw,54px);letter-spacing:.035em;line-height:1.4;white-sp
 .prose{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}.prose p{margin:0 0 .7em;min-height:1em}
 .prose p[data-para]:empty{min-height:1lh}
 .prose-rule{display:block;margin:.35em 0}
+.cover-stage,.masthead,.mini-spine,.fixture-label,.reader-edge{user-select:none}
+.reader-quote{position:fixed;z-index:5;max-width:calc(100vw - 16px);padding:4px 10px;border:1px solid #514a371c;border-radius:4px;background:var(--reading);box-shadow:0 1px 4px #372a170d;color:var(--green);font:12px/1.35 "Microsoft YaHei UI",sans-serif;white-space:nowrap;user-select:none}
+.reader-quote:disabled{color:var(--muted);cursor:default}
+.studio[data-input=keyboard] .reader-quote:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .prose-rule:first-child[data-leading]{margin-top:0}
 .prose-rule:last-child[data-trailing]{margin-bottom:0}
 .hero-frame img{display:block;width:auto;height:auto;max-width:100%;max-height:min(58dvh,540px);object-fit:contain}
@@ -190,8 +195,8 @@ dialog{margin:auto;width:min(370px,90vw);border:1px solid var(--rule);background
 .spine-line,.spine-dot,.bookmark-glyph{position:absolute;left:50%;transform:translateX(-50%);pointer-events:none}
 .spine-line{top:0;bottom:0;width:1px;background:#60705828}
 .mini-spine button{position:absolute;left:0;width:100%;pointer-events:auto}
-.spine-dot{top:calc(var(--mark) - 2px);width:4px;height:4px;border-radius:50%;background:#637e68}
-.mini-spine [data-kind="原段"]:not(:hover,:focus-visible) .spine-dot{opacity:0}
+.spine-dot{top:calc(var(--mark) - 2px);width:4px;height:4px;border-radius:50%;background:#637e68;transition:opacity .32s ease-out,transform .32s ease-out,background-color .24s ease-out}
+.mini-spine [data-kind="原段"]:not(:hover,:focus-visible) .spine-dot{opacity:0;transform:translateX(-50%) scale(.6)}
 .mini-spine [data-kind="补录"] .spine-dot{background:#b08954}
 .mini-spine [data-kind="摘句与补录"] .spine-dot{background:linear-gradient(90deg,#637e68 50%,#b08954 50%)}
 .spine-label{position:absolute;right:100%;top:var(--mark);padding:3px 7px;border:1px solid #d1d4c6;background:#f8f7ef;color:#586955;white-space:nowrap;font:12px/1.6 "STSong",SimSun,serif;pointer-events:none;opacity:0;transform:translate(3px,-50%);transition:opacity .14s,transform .14s}
@@ -220,7 +225,7 @@ dialog{margin:auto;width:min(370px,90vw);border:1px solid var(--rule);background
 .resting-actions button:hover,.resting-actions button:focus-visible{border-color:var(--green)}
 .resting-cover .anchor{pointer-events:none}
 
-.reading-pane h1.untitled{color:var(--muted);font-weight:400}
+:is(.reading-pane,.draft-preview) h1.untitled{color:var(--muted);font-weight:400}
 
 .archive-export { border-top: 1px solid #cbd0c2; margin-top: 14px; padding-top: 12px; font-size: 13px; color: #536951; }
 .archive-export p { color: #616d5f; font-size: 12px; line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }

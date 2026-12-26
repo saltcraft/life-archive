@@ -6,7 +6,7 @@ import {FoldChevron,PaperFold,PaperPills,PanelSwap} from './PaperControls'
 import {PhotoImport,type ImportProps} from './PhotoImport'
 import {displayDate} from './core/displayDate'
 import type {DiscoveryItem} from './entrances/types'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 import {useResource} from './workspace'
 
 type Print = Extract<DiscoveryItem,{kind:'photo'}>

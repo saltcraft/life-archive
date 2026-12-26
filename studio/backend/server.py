@@ -8,13 +8,58 @@ import secrets
 import socket
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 import sqlite3
 import stat
+import sys
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 from zipfile import BadZipFile
 
-from . import archive_export, batch_import, db, fixture_seed, importer, random_pool, photo_import, preferences, archive_trash
+from . import db, workspace
+
+
+def startup():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", nargs="?", choices=workspace.COMMANDS)
+    parser.add_argument("data_dir", nargs="?")
+    parser.add_argument("--scope", choices=("fixture", "personal"))
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args()
+    if args.command:
+        if args.scope or args.demo or args.root or args.no_browser:
+            parser.error("archive commands cannot launch a workspace")
+        print(json.dumps(workspace.manage(args.command, args.data_dir), ensure_ascii=False))
+        return None
+    if args.demo:
+        args.scope = "fixture"
+    if args.data_dir:
+        parser.error("unexpected path")
+    if args.root and args.scope != "fixture":
+        parser.error("--root requires --scope fixture")
+    db.freeze(workspace.resolve(args.root))
+    if args.scope is None:
+        args.scope = "personal"
+    return args
+
+
+def diagnostic(exc):
+    print(str(exc) if isinstance(exc, workspace.Refused) else "启动失败，请检查档案、路径和配置。", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    try:
+        intent = startup()
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        raise SystemExit(diagnostic(exc))
+    if intent is None:
+        raise SystemExit(0)
+
+
+from . import archive_export, batch_import, fixture_seed, importer, random_pool, photo_import, preferences, archive_trash
 
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
@@ -86,7 +131,8 @@ def fixture_get(c, path, args, root):
     if path == "simulate":
         return random_pool.simulate(c,value("mode","equal_entry"),int(value("seed","24")))
     if path == "discovery":
-        quotes = db.rows(c,"""SELECT q.quote_id,q.entry_id,q.quote_text,q.para_id,q.char_end,e.entry_date,e.date_precision,
+        quotes = db.rows(c,"""SELECT q.quote_id,q.entry_id,q.quote_text,q.para_id,q.char_start,q.char_end,q.created_at,
+                              e.entry_date,e.date_precision,
                               coalesce(q.weight_override, 1) AS weight_override,
                               (SELECT count(*) FROM entries WHERE deleted_at IS NULL) AS entry_count,
                               EXISTS(SELECT 1 FROM entry_ai_links l WHERE l.entry_id=q.entry_id
@@ -169,15 +215,29 @@ class Application:
         self.token = secrets.token_urlsafe(32)
         self.host = ""
         self.write_lock = Lock()
+        self.tickets = {}
         if scope == "fixture":
             fixture_seed.seed(self.root)
-        with closing(db.connect(self.root, create=(scope == "personal"), scope=scope)) as c:
-            archive_trash.recover(c, self.root)
-            if scope == "personal":
+        elif db.IS_EXTERNAL_DATA:
+            if self.root == db.PERSONAL:
+                db.context().verify()
+            else:
+                # External rehearsal copies must already be valid v4 archives.
+                workspace.inspect_database(self.root)
+        elif self.root == db.DEFAULT_PERSONAL or db.DEFAULT_DATA / "test-workspaces" in self.root.parents:
+            with closing(db.connect(self.root, create=True, scope="personal")):
                 db.local(self.root / "photos_orig").mkdir(exist_ok=True)
                 if not db.prefs_path(self.root).exists():
                     preferences.write(self.root, preferences.DEFAULTS)
-        self.tickets = {}
+        else:
+            # A restored copy must already exist. Never initialize or bind it.
+            with closing(db.connect(self.root, scope="personal")):
+                pass
+
+    def startup_housekeeping(self, lease):
+        lease.require(self.root, self.scope)
+        with closing(db.connect(self.root, scope=self.scope)) as c:
+            archive_trash.recover(c, self.root)
         batch_import.cleanup(self.root/"import_tmp", startup=True)
         for leftover in db.local(self.root/"export_tmp").glob("*.zip"):
             remove_export(leftover)
@@ -223,7 +283,7 @@ class Application:
             return "403 Forbidden", {}
         if env["REQUEST_METHOD"] != "POST" or (path != "prefs" and (
                 (path == "fixture/reset" and self.scope != "fixture") or path not in ("imports","curation","photos/import","fixture/reset",
-                    "imports/batch-preview","imports/batch-commit","exports/readable","exports/backup","trash/list","trash/move","trash/restore","trash/purge",
+                    "imports/batch-preview","imports/batch-commit","imports/batch-cancel","exports/readable","exports/backup","trash/list","trash/move","trash/restore","trash/purge",
                     "trash/move-batch","trash/restore-all","trash/purge-all"))):
             raise KeyError("route")
         photos = path == "photos/import"
@@ -233,7 +293,11 @@ class Application:
         if content_type.partition(";")[0].strip().lower() != expected:
             return "415 Unsupported Media Type", {"error":"上传格式无效"} if path.startswith("imports/batch-") else {}
         size = int(env.get("CONTENT_LENGTH") or 0)
+        if path == "imports/batch-commit" and size <= 0:
+            return "400 Bad Request", {"code":"invalid_confirmation","error":"确认数据无效"}
         if not 0 < size <= (photo_import.BODY_LIMIT if photos else batch_import.BODY_LIMIT if preview else LIMIT):
+            if path == "imports/batch-commit":
+                return "413 Payload Too Large", {"error":"确认数据超过 256 KiB，请减少修改或分批勾选","code":"payload_too_large"}
             return "413 Payload Too Large", {"error":"批量上传上限为 256 MiB" if preview else "确认数据体积超限"} if path.startswith("imports/batch-") else {}
         raw = env["wsgi.input"].read(size)
         if len(raw) != size:
@@ -247,6 +311,9 @@ class Application:
                 with closing(db.connect(self.root)) as c:
                     return "200 OK", photo_import.save(c,self.root,meta,files)
             p = json.loads(raw)
+            if path == "imports/batch-cancel":
+                batch_import.cancel(db.local(self.root/"import_tmp"), p["preview_token"])
+                return "200 OK", {}
             if path.startswith("exports/") and p == {}:
                 return "200 OK", self.export(path.split("/")[1])
             if path == "prefs":
@@ -270,7 +337,12 @@ class Application:
                 if path == "curation" and p["payload"]["kind"] not in ("response","quote","confirm_quote","archive_quote","photo_link","reminder"):
                     raise ValueError("curation action")
                 return "200 OK", {"id":importer.submit(c,p["idempotency_key"],p["payload"])}
+        except batch_import.BatchError as err:
+            from http import HTTPStatus
+            return f"{err.status} {HTTPStatus(err.status).phrase}", err.detail
         except (KeyError,AttributeError,TypeError,ValueError,sqlite3.IntegrityError) as err:
+            if path == "imports/batch-commit":
+                return "400 Bad Request", {"code":"invalid_confirmation","error":"确认数据无效，请核对勾选项和日期"}
             if path.startswith("imports/batch-"):
                 messages={"upload limit":"批量上传上限为 256 MiB","ZIP nesting":"压缩包嵌套过深","ZIP size limit":"展开体积超过 512 MiB","ZIP member limit":"单批超过 2000 个文件",
                           "upload limit or manifest":"上传超过限额或文件清单无效","preview expired":"预览已过期，请重新选择","entry date or precision":"篇目日期与精度不符",
@@ -350,34 +422,46 @@ def listener(app):
         sock.bind(("127.0.0.1",0))
         sock.listen(32)
         app.host = "127.0.0.1:" + str(sock.getsockname()[1])
+        # Previews can exceed the photo limit. Keep Waitress response buffers
+        # in RAM even when many CSV rows expand into one JSON response.
         return create_server(app,sockets=[sock],expose_tracebacks=False,ident="LA",
                              max_request_body_size=max(photo_import.BODY_LIMIT,batch_import.BODY_LIMIT)+1,inbuf_overflow=max(photo_import.BODY_LIMIT,batch_import.BODY_LIMIT)+1,
-                             outbuf_overflow=photo_import.FILE_LIMIT+1,asyncore_loop_timeout=1,clear_untrusted_proxy_headers=True)
+                             outbuf_overflow=sys.maxsize,asyncore_loop_timeout=1,clear_untrusted_proxy_headers=True)
     except BaseException:
         sock.close()
         raise
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--scope",choices=("personal","fixture"),default="personal")
-    parser.add_argument("--demo", action="store_true")
-    parser.add_argument("--no-browser", action="store_true")
-    args = parser.parse_args()
-    static_asset("")
-    scope = "fixture" if args.demo else args.scope
-    app = Application(scope, db.DEMO if scope == "fixture" else db.PERSONAL)
-    server = listener(app)
+def main(args=None):
     try:
-        url = "http://" + app.host + app.prefix
-        print(url, flush=True)
-        if not args.no_browser:
-            import webbrowser
-            webbrowser.open(url)
-        server.run()
-    finally:
-        server.close()
+        if args is None:
+            args = startup()
+            if args is None:
+                return 0
+        from waitress import create_server  # Check offline dependency before opening any archive.
+        static_asset("")
+        scope = args.scope
+        root = db.local(args.root or (db.DEMO if scope == "fixture" else db.PERSONAL))
+        with workspace.own(root, scope) as lease:
+            app = Application(scope, root)
+            app.startup_housekeeping(lease)
+            service = listener(app)
+            try:
+                url = "http://" + app.host + app.prefix
+                print(url, flush=True)
+                if not args.no_browser:
+                    import webbrowser
+                    webbrowser.open(url)
+                service.run()
+            finally:
+                service.task_dispatcher.shutdown()
+                for channel in list(service.active_channels.values()):
+                    channel.close()
+                service.close()
+        return 0
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        return diagnostic(exc)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(intent))

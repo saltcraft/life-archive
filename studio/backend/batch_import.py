@@ -13,6 +13,7 @@ import re
 import secrets
 import stat
 import time
+from threading import Lock, Timer
 from urllib.parse import unquote
 import zipfile
 
@@ -41,7 +42,7 @@ def safe_name(name):
     return name
 
 
-def unpack(content_type, body):
+def unpack(content_type, body, chains):
     if len(body)>BODY_LIMIT or re.search(r"[\r\n]",content_type):
         raise ValueError("upload limit")
     msg = BytesParser(policy=policy.default).parsebytes(b"Content-Type: "+content_type.encode("ascii")+b"\r\n\r\n"+body)
@@ -66,11 +67,11 @@ def unpack(content_type, body):
     output={}
     count=total=0
 
-    def expand(name,data,depth):
+    def expand(name,data,chain):
         nonlocal count,total
         safe_name(name)
         if name.lower().endswith(".zip"):
-            if depth>1:
+            if len(chain)>2:
                 raise ValueError("ZIP nesting")
             with zipfile.ZipFile(BytesIO(data)) as archive:
                 count+=len(archive.infolist())
@@ -99,17 +100,18 @@ def unpack(content_type, body):
                     if len(chunk) != member.file_size or crc32(chunk) != member.CRC:
                         raise ValueError("invalid ZIP member size or CRC")
                     total += len(chunk)
-                    expand(posixpath.join(posixpath.dirname(name), member.filename), chunk, depth + 1)
+                    expand(posixpath.join(posixpath.dirname(name), member.filename), chunk, [*chain, member.filename])
         elif name in output:
             raise ValueError("duplicate path")
         else:
             output[name]=data
+            chains[name]=chain
     for i,(name,data) in enumerate(files):
         name=safe_name(paths[i] if paths is not None else name)
         if not name.lower().endswith(".zip"):
             count+=1
             total+=len(data)
-        expand(name,data,0)
+        expand(name,data,[name])
     if count>MAX_FILES:raise ValueError("ZIP member limit")
     if total>EXPANDED:raise ValueError("ZIP size limit")
     return output
@@ -150,18 +152,58 @@ def fingerprint(lines):
     return db.digest(" ".join(" ".join(lines).split()).encode())
 
 
-def body_index(c):
-    seen={}
-    paragraphs=defaultdict(list)
-    for row in c.execute("SELECT entry_id,text_raw FROM paragraphs JOIN entries USING(entry_id) WHERE deleted_at IS NULL ORDER BY entry_id,seq_no"):
-        paragraphs[row[0]].append(row[1])
-    ambiguous=set()
-    for key,lines in paragraphs.items():
-        sig=fingerprint(lines)
-        if sig in seen:
-            ambiguous.add(sig)
-        seen.setdefault(sig,key)
-    return seen,ambiguous
+def body_matches(c):
+    paragraphs = defaultdict(list)
+    for eid, text in c.execute("SELECT entry_id,text_raw FROM paragraphs JOIN entries USING(entry_id) WHERE deleted_at IS NULL ORDER BY entry_id,seq_no"):
+        paragraphs[eid].append(text)
+    matches = defaultdict(list)
+    for eid, lines in paragraphs.items():
+        matches[fingerprint(lines)].append(eid)
+    return matches
+
+
+def reply_matches(c):
+    matches, dated = defaultdict(list), {}
+    for rid, title, day, raw in c.execute("SELECT response_id,title_raw,response_date,blocks_json FROM ai_responses ORDER BY response_id"):
+        matches[db.digest(db.encoded(json.loads(raw)))].append(rid)
+        if day:
+            dated.setdefault((day, title), rid)
+    return matches, dated
+
+
+def identify(items, replies, chains, files, pictures):
+    # Keep graph nodes independent of parse order, generated IDs and archive matches.
+    hashes = {}
+    def source(path):
+        if path not in hashes:
+            hashes[path] = db.digest(files[path])
+        return [chains[path], hashes[path]]
+
+    nodes, links = {}, defaultdict(list)
+    for row in items + replies:
+        path = row["path"]
+        locator = "file"
+        if path not in files:
+            path, _, number = path.rpartition("#")
+            locator = "csv:" + number
+        chain, sha = source(path)
+        reply = "blocks" in row
+        semantic = dict(body=row["blocks"] if reply else row["paragraphs"],
+                        date=row["response_date"] if reply else row["entry_date"] or "",
+                        precision=row.get("date_precision"), properties=row["stripped_properties"],
+                        images=[source(key) for key in pictures[path]])
+        nodes[row["id"]] = dict(kind="response" if reply else "entry", source_chain=chain,
+                                record_locator=locator, content_sha256=sha, semantic_digest=db.digest(db.encoded(semantic)))
+    for reply in replies:
+        for target in reply["targets"]:
+            a, b = reply["id"], target["id"]
+            links[a].append(nodes[b])
+            links[b].append(nodes[a])
+    for row in items + replies:
+        key = row["id"]
+        node = nodes[key]
+        digest = db.digest(db.encoded([node["semantic_digest"], sorted(links[key], key=db.encoded)]))
+        row["identity"] = db.digest(db.encoded(dict(node, semantic_digest=digest)))
 
 
 def scalar(raw):
@@ -196,10 +238,13 @@ def preview_batch(c, root, content_type, body, staging_root):
         raise ValueError("staging root")
     cleanup(folder)
     try:
-        files=unpack(content_type,body)
+        chains, pictures = {}, defaultdict(list)
+        files=unpack(content_type,body,chains)
     except (zipfile.BadZipFile, RuntimeError, OSError, EOFError) as err:
         raise ValueError("invalid ZIP") from err
-    seen,ambiguous=body_index(c)
+    entry_hits = body_matches(c)
+    seen = {sig: ids[0] for sig, ids in entry_hits.items()}
+    ambiguous = {sig for sig, ids in entry_hits.items() if len(ids)>1}
     titles={}
     for key,day,title in c.execute("SELECT entry_id,entry_date,title_raw FROM entries WHERE deleted_at IS NULL ORDER BY entry_id"):
         if day and title.strip():
@@ -256,7 +301,7 @@ def preview_batch(c, root, content_type, body, staging_root):
         elif reason=="body" and duplicate!="batch":
             unique_targets[str(len(items))]=duplicate
         seen.setdefault(sig,"batch")
-        items.append(dict(id=str(len(items)),path=path,title_raw=title,entry_date=day,date_precision=precision,
+        items.append(dict(match_ids=entry_hits.get(sig, []),id=str(len(items)),path=path,title_raw=title,entry_date=day,date_precision=precision,
                           written_time_raw=extra or meta.get("written_time_raw"),backfill_note=meta.get("backfill_note") or "",
                           ai_status=meta.get("ai_status"),stripped_properties=list(meta.get("_props",{})),paragraphs=lines,images=anchors,warnings=warnings,duplicate_of=duplicate,duplicate_reason=reason,selected_default=not duplicate))
     for path,data in files.items():
@@ -344,11 +389,8 @@ def preview_batch(c, root, content_type, body, staging_root):
     entries_by_reply={}
     for entry,reply in notion.pair_documents(docs):
         entries_by_reply.setdefault(reply,set()).add(entry)
-    existing_replies={}
-    dated_replies={}
-    for rid,title,day,raw in c.execute("SELECT response_id,title_raw,response_date,blocks_json FROM ai_responses ORDER BY response_id"):
-        existing_replies.setdefault(db.digest(db.encoded(json.loads(raw))),rid)
-        if day:dated_replies.setdefault((day,title),rid)
+    reply_hits, dated_replies = reply_matches(c)
+    existing_replies = {sig: ids[0] for sig, ids in reply_hits.items()}
     for doc in docs:
         path,meta,props,lines,dates=(doc[k] for k in ("path","meta","props","lines","dates"))
         ext=PurePosixPath(path).suffix.lower()
@@ -373,7 +415,7 @@ def preview_batch(c, root, content_type, body, staging_root):
             title=str(meta["title_raw"] or "")
             sig=db.digest(db.encoded(blocks))
             dup=existing_replies.get(sig) or dated_replies.get((day,title))
-            responses.append(dict(id="r"+str(len(responses)),path=path,title_raw=title,response_date=day,blocks=blocks,block_count=len(blocks),
+            responses.append(dict(match_ids=reply_hits.get(sig, []),id="r"+str(len(responses)),path=path,title_raw=title,response_date=day,blocks=blocks,block_count=len(blocks),
                                   stripped_properties=list(props),selected_default=not dup,duplicate_of=dup,targets=[],link_notes={l.get("entry_id"):l.get("note") for l in meta.get("links") or [] if isinstance(l,dict)}))
             existing_replies.setdefault(sig,"batch")
             if day:dated_replies.setdefault((day,title),"batch")
@@ -391,6 +433,7 @@ def preview_batch(c, root, content_type, body, staging_root):
                 if resolved not in files:
                     warnings.append("同批缺少图片："+target)
                     return
+                pictures[path].append(resolved)
                 if not photo_import.HEIF_AVAILABLE and resolved.lower().endswith((".heic",".heif")):
                     warnings.append("跳过暂不支持的 HEIC 图片："+target+"（浏览器无法直接显示，可转为 JPG/PNG 后在「按篇整理」补挂）")
                     return
@@ -411,6 +454,7 @@ def preview_batch(c, root, content_type, body, staging_root):
                             or db.digest(files[resolved])!=pair.get("display_sha256")):
                         raise ValueError("original fingerprint")
                     display_bytes = files[resolved]
+                    pictures[path].append(sibling)
                     resolved = sibling
                 raw=files[resolved]
                 if len(raw)>photo_import.FILE_LIMIT:
@@ -463,57 +507,147 @@ def preview_batch(c, root, content_type, body, staging_root):
         for t in reply["targets"]:
             t["note"]=reply["link_notes"].get(by_path.get(items[int(t["id"])]["path"]))
         reply["orphan_note"]=reply.pop("link_notes").get(None)
-    token=secrets.token_hex(16)
-    stage=db.local(folder/token)
-    stage.mkdir(parents=True)
-    try:
-        (stage/"items.json").write_bytes(db.encoded(dict(items=items,responses=responses)))
-        for sha,raw in images.items():(stage/sha).write_bytes(raw)
-    except BaseException:
-        discard(stage)
-        raise
+    identify(items, responses, chains, files, pictures)
+    token = secrets.token_hex(16)
+    remember(folder, token, dict(items=items, responses=responses, images=images))
     rows=[{**{k:v for k,v in item.items() if k not in ("paragraphs","images")}, "paragraph_count":len(item["paragraphs"]),
            "photo_count":len(item["images"]),"excerpt":"\n".join(item["paragraphs"])[:80]} for item in items]
     return dict(preview_token=token,items=rows,responses=[{k:v for k,v in r.items() if k!='blocks'} for r in responses],skipped=skipped,summary=dict(entries=len(rows),duplicates=sum(bool(r["duplicate_of"]) for r in rows)))
 
 
-def discard(stage):
-    for file in db.local(stage).iterdir():
-        db.local(file).unlink()
-    stage.rmdir()
+# Private contents never leave process memory before confirmation. Timers only
+# retain the workspace/token pair, so a discard releases even large image batches.
+_previews = {}
+_guard = Lock()
+
+
+def cancel(folder, token):
+    with _guard:
+        stage = _previews.pop((folder, token), None)
+        if stage:
+            stage["timer"].cancel()
+
+
+def remember(folder, token, stage):
+    timer = Timer(TTL, cancel, (folder, token))
+    timer.daemon = True
+    with _guard:
+        stage.update(created=time.monotonic(), timer=timer)
+        _previews[folder, token] = stage
+    timer.start()
 
 
 def cleanup(folder, *, startup=False):
-    for stage in db.local(folder).glob("*"):
-        if TOKEN.fullmatch(stage.name) and db.local(stage).is_dir() and (startup or time.time()-stage.stat().st_mtime>=TTL):
-            discard(stage)
+    folder = db.local(folder)
+    with _guard:
+        stale = [token for (path, token), stage in _previews.items() if path == folder
+                 and (startup or time.monotonic() - stage["created"] >= TTL)]
+    for token in stale:
+        cancel(folder, token)
+    if startup:
+        # Pre-V1.4 remnants, only under the workspace owner's existing cleanup.
+        for stage in folder.glob("*"):
+            if TOKEN.fullmatch(stage.name) and db.local(stage).is_dir():
+                for file in stage.iterdir():
+                    db.local(file).unlink()
+                stage.rmdir()
+
+
+class BatchError(ValueError):
+    def __init__(self, status, code, message, **detail):
+        super().__init__(message)
+        self.status = status
+        self.detail = dict(code=code, error=message, **detail)
+
+
+def validate(payload, token):
+    if not isinstance(payload, dict) or set(payload) - {"preview_token","items","responses","idempotency_key","conflict_token"}:
+        raise ValueError("confirmation")
+    if len(db.encoded(payload)) > 256 * 1024:
+        raise BatchError(413, "payload_too_large", "确认数据超过 256 KiB，请减少修改或分批勾选")
+    key = payload.get("idempotency_key")
+    if not isinstance(key,str) or not key.strip() or len(key)>200 or not isinstance(token,str) or not TOKEN.fullmatch(token) or payload.get("preview_token") != token:
+        raise ValueError("batch key")
+    if "conflict_token" in payload and (not isinstance(payload["conflict_token"], str) or not re.fullmatch("[0-9a-f]{64}", payload["conflict_token"])):
+        raise ValueError("conflict token")
+    for name, allowed, pattern in (("items", {"id","title_raw","entry_date","date_precision","backfill_note"}, r"0|[1-9][0-9]*"),
+                                   ("responses", {"id","response_date"}, r"r(?:0|[1-9][0-9]*)")):
+        choices = payload.get(name, [])
+        if not isinstance(choices, list):
+            raise ValueError("selection")
+        ids = set()
+        for choice in choices:
+            if (not isinstance(choice, dict) or set(choice)-allowed or not all(isinstance(v,str) for v in choice.values())
+                    or not re.fullmatch(pattern, choice.get("id","")) or choice["id"] in ids):
+                raise ValueError("selection")
+            if (len(choice.get("title_raw", "")) > 2000 or len(choice.get("response_date", "")) > 200
+                    or choice.get("date_precision", "unknown") not in ("exact","month","year","unknown")):
+                raise ValueError("confirmation fields")
+            ids.add(choice["id"])
+    if "items" not in payload or not (payload["items"] or payload.get("responses")):
+        raise ValueError("selection")
+
+
+def recheck(c, rows, replies, payload):
+    entries = body_matches(c)
+    responses, _ = reply_matches(c)
+    selected = {choice["id"] for choice in payload["items"]}
+    conflicts = []
+    def check(row, hits, links=None):
+        if set(hits) - set(row["match_ids"]) or links:
+            conflicts.append(dict(id=row["id"], target_ids=hits, links=links or []))
+
+    for key in sorted(selected):
+        row = rows[key]
+        check(row, entries[fingerprint(row["paragraphs"])])
+    for choice in payload.get("responses", []):
+        reply = replies[choice["id"]]
+        links = []
+        for target in reply["targets"]:
+            key = target["id"]
+            if key in selected:
+                continue
+            row = rows[key]
+            hits = entries[fingerprint(row["paragraphs"])]
+            if hits != row["match_ids"]:
+                links.append(dict(id=key, target_ids=hits))
+        check(reply, responses[db.digest(db.encoded(reply["blocks"]))], links)
+    if conflicts:
+        binding = {k:v for k,v in payload.items() if k not in ("idempotency_key","conflict_token")}
+        digest = db.digest(db.encoded([binding, conflicts]))
+        if payload.get("conflict_token") != digest:
+            raise BatchError(409, "duplicate_changed", "预览后同文记录或关联发生变化，请核对",
+                             conflicts=conflicts, conflict_token=digest)
+    elif "conflict_token" in payload:
+        raise ValueError("stale confirmation")
 
 
 def commit_batch(c,root,staging_root,token,payload):
-    key=payload.get("idempotency_key")
-    if not isinstance(key,str) or not 0<len(key.strip())<=200 or not isinstance(token,str) or not TOKEN.fullmatch(token):
-        raise ValueError("batch key")
-    if db.local(staging_root)!=db.local(root/"import_tmp") or token!=payload.get("preview_token"):
+    validate(payload, token)
+    key = payload["idempotency_key"]
+    folder = db.local(root/"import_tmp")
+    if db.local(staging_root) != folder:
         raise ValueError("preview token")
-    stage=db.local(staging_root/token)
     sig=db.digest(db.encoded(payload))
     created=[]
     with db.transaction(c, on_rollback=lambda: photo_import.remove_copies(created)):
         prior=c.execute("SELECT payload_sha256,result_entity_id,status FROM import_jobs WHERE idempotency_key=?",(key,)).fetchone()
         if prior:
-            if prior[0]!=sig or prior[2]!="committed":raise ValueError("idempotency conflict")
+            if prior[0]!=sig or prior[2]!="committed":raise BatchError(409, "idempotency_conflict", "提交编号已用于另一份确认，请重新核对")
             return json.loads(prior[1])
-        if not stage.is_dir() or time.time()-stage.stat().st_mtime>=TTL:
-            raise ValueError("preview expired")
-        saved=json.loads(db.local(stage/"items.json").read_bytes())
+        with _guard:
+            saved = _previews.get((folder, token))
+        if not saved or time.monotonic() - saved["created"] >= TTL:
+            raise BatchError(410, "preview_expired", "预览已过期，请重新校验原批次")
         rows={r["id"]:r for r in saved["items"]}
         replies={r["id"]:r for r in saved["responses"]}
         selected_replies=payload.get("responses",[])
-        if not isinstance(selected_replies,list) or len({r["id"] for r in selected_replies})!=len(selected_replies):raise ValueError("selection")
         mapped={}
         selected=payload["items"]
-        if not isinstance(selected,list) or not (selected or selected_replies) or len(set(r["id"] for r in selected))!=len(selected):
-            raise ValueError("selection")
+        for choice in selected:
+            row = rows[choice["id"]]
+            importer.entry_date(choice.get("entry_date",row["entry_date"]), choice.get("date_precision",row["date_precision"]))
+        recheck(c, rows, replies, payload)
         entries,photos=[],[]
         stamp=db.now()
         for choice in selected:
@@ -534,7 +668,7 @@ def commit_batch(c,root,staging_root,token,payload):
                 rel="photos_orig/"+img["sha"]+"."+img["ext"]
                 if not photo_import.ORIGINAL.fullmatch(rel) or rel!=img.get("original_rel_path",rel):
                     raise ValueError("staged original path")
-                raw=db.local(stage/img["sha"]).read_bytes()
+                raw=saved["images"][img["sha"]]
                 photo_import.store_copy(root,rel,raw,created)
                 display=rel
                 if img.get("derived_sha"):
@@ -542,7 +676,7 @@ def commit_batch(c,root,staging_root,token,payload):
                     display=f"photos_derived/{sha}.jpg"
                     if not photo_import.DERIVED.fullmatch(display) or display!=img["derived_rel_path"]:
                         raise ValueError("staged display path")
-                    photo_import.store_copy(root,display,db.local(stage/sha).read_bytes(),created)
+                    photo_import.store_copy(root,display,saved["images"][sha],created)
                 pid=importer.next_id(c,"photo")
                 photos.append(pid)
                 src=pid+"-src"
@@ -555,11 +689,11 @@ def commit_batch(c,root,staging_root,token,payload):
         fallbacks={t["id"]:t["entry_id"] for choice in selected_replies for t in replies[choice["id"]]["targets"]
                    if t["entry_id"] and t["id"] not in mapped}
         if fallbacks:
-            current,ambiguous=body_index(c)
+            current=body_matches(c)
             for item_id,eid in fallbacks.items():
                 row=rows[item_id]
                 sig=fingerprint(row["paragraphs"])
-                if row["duplicate_reason"]=="body" and sig not in ambiguous and current.get(sig)==eid:
+                if row["duplicate_reason"]=="body" and current.get(sig)==[eid]:
                     mapped[item_id]=eid
         response_ids=[]
         for choice in selected_replies:
@@ -579,5 +713,5 @@ def commit_batch(c,root,staging_root,token,payload):
             response_ids.append(rid)
         result=dict(response_ids=response_ids,imported_responses=len(response_ids),entry_ids=entries,photo_ids=photos,imported_entries=len(entries),imported_photos=len(photos))
         c.execute("INSERT INTO import_jobs VALUES(?,?,?,'committed',?,?,?)",(importer.next_id(c,"job"),key,sig,db.encoded(result).decode(),stamp,stamp))
-    discard(stage)
+    cancel(folder, token)
     return result

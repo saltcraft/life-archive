@@ -1,6 +1,6 @@
 import {useEffect,useId,useState,type ReactNode} from 'react'
 import {AnimatePresence,motion,useIsPresent} from 'framer-motion'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 
 import {PAPER_EASE as ease,EXIT_EASE,TACTILE_SPRING as spring} from './motion/motionTokens'
 const glide={duration:.22,ease}

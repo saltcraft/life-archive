@@ -1,4 +1,4 @@
-[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.3.1`
+[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.4.0`
 
 # Life Archive
 
@@ -27,7 +27,9 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 
 - **Quiet stage and magnetic page turns**: Weighted discovery brings selected passages and photographs to the cover, with a date beneath each passage. Move forward to discover a new clue and back to retrace your route, or look up entries by month and original wording.
 - **Uncluttered reading:** Stay still for 7 seconds or press `F` to fade chrome into the margins; resume your paragraph when stepping briefly between an entry and its historical response. Long runs of em dashes in the original text sit on a line of their own.
-- **Inline quote selection & fast entry stepping:** Highlight a sentence directly in the original text with instant marks and safe removal, and step across adjacent entries with previous/next entry controls.
+- **Save a passage while reading.** Select text within one paragraph and click 留下这句话. Press `Esc` to dismiss the selection. The readable export shows the date you saved the passage in Beijing time (UTC+8) when a reliable timestamp exists.
+- **Organize in three steps.** Open 整理, choose a section and then a task. Under 提醒, two tabs with a thin underline separate entries awaiting quotes from those without linked responses. Expand 暂不处理 at the bottom to restore a reminder. 收日记 has tabs for a single entry and batch import. Under 按篇整理, step between entries and expand 历史回应 to add a response.
+- **Review before saving.** Preview the layout of a handwritten entry and correct highlighted fields inline. Entry, response and batch drafts survive navigation within the same session. Reloading or closing the page can discard them.
 - **Photos & archive bin:** Browse albums and loose photographs, batch-move items to the bin, restore them, or confirm permanent removal separately (original files on your disk are never touched).
 
 ![The reader showing a fictional Chinese-language diary entry](docs/assets/reader-desktop.png)
@@ -36,14 +38,14 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 
 ### A · Try the fictional demo (no install, Chinese-language UI)
 
-Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone `life-archive-demo-v1.3.1.html` from [Releases](https://github.com/saltcraft/life-archive/releases) and double-click it offline.
+Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.4.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.4.0/life-archive-demo-v1.4.0.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.4.0) and double-click it offline.
 
 The demo starts with the fictional *Paperfold Riverbank* archive and saves changes to your browser's local storage (clearing site storage resets it). If private mode blocks storage or browser quota is full, read-only browsing still works and any write explicitly warns that changes only last for the current tab and will be lost on reload—never store real diaries in the browser demo.
 
 ### B · Run the full local archive (recommended prebuilt zip, no Node.js required)
 
 1. Install **Python 3.11+** on Windows, macOS, or Linux;
-2. Download and unzip `life-archive-v1.3.1-prebuilt.zip` from [Releases](https://github.com/saltcraft/life-archive/releases) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
+2. Download and unzip [`life-archive-v1.4.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.4.0/life-archive-v1.4.0-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.4.0) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
 3. Install the two backend packages and launch:
 
 ```sh
@@ -61,7 +63,7 @@ python -m pip install -r studio/backend/requirements-desktop.txt
 ./scripts/start-desktop.cmd
 ```
 
-The native window uses WebView2. Its title bar follows the cover, entry, and response colors, and `F11` toggles fullscreen. Run `./scripts/install-start-menu.cmd` to create a Start menu shortcut for the current user. When the optional desktop packages are unavailable, the launcher uses a standalone Chrome or Edge app window, or the default browser if neither is available.
+When you close WebView2 with unsaved work, a warm-paper dialog asks whether to continue editing or discard changes. If the page does not acknowledge the request within 500 ms, Windows shows a native prompt. Its title bar follows the cover, entry, and response colors, and `F11` toggles fullscreen. Run `./scripts/install-start-menu.cmd` to create a Start menu shortcut for the current user. When the optional desktop packages are unavailable, the launcher uses a standalone Chrome or Edge app window, or the default browser if neither is available.
 
 ### C · Build from source (for developers)
 
@@ -75,18 +77,30 @@ npm --prefix studio/frontend run build
 
 ## Upgrading and choosing a data directory
 
-**Close all instances and back up the entire data directory before upgrading from v1.2.0.** On first open, Life Archive saves and verifies a consistent SQLite copy in the workspace’s `migration_backups/` before migrating schema v3 to v4. Existing dates default to day precision. A failed backup stops the upgrade. A failed migration rolls back. The automatic copy covers only the database. Keep photos and other files in your manual backup. Avoid writing to an upgraded archive with an older version.
+**Close all instances and back up the entire data directory before upgrading.** v1.4.0 keeps the v1.3.1 schema (v4) and dependencies. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. Check the location before launching from a fresh extraction.
 
-The default root is `data/` under the installation folder. The personal archive lives in `personal/` and the fictional demo in `demo/fixture/` under that root. Before launching from a new installation folder, check which root you intend to use.
+**An empty external directory no longer creates an archive on launch.** From the project root, run `python -B -m studio.backend.server show-config`. Replace `show-config` with one command below. Use the absolute path to the root **containing** `personal/`, such as `D:\LifeArchiveData` or `"$HOME/LifeArchiveData"`. Keep it separate from the installation and configuration file. Avoid `..`, symlinks and junctions.
 
-- In PowerShell, set `$env:LIFE_ARCHIVE_DATA_DIR = 'D:\LifeArchiveData'` and run `.\scripts\start.cmd` in the same session.
-- On macOS or Linux, run `LIFE_ARCHIVE_DATA_DIR="$HOME/LifeArchiveData" ./scripts/start.sh`.
+| Command | Effect |
+| --- | --- |
+| `show-config` | Inspect the saved binding, effective root and status. |
+| `set-data-dir ROOT` | Save a root without creating a database. A new root still needs initialization or attachment. |
+| `init-archive [ROOT]` | Create a new personal archive in an empty or absent `personal/` and assign an identity. |
+| `attach-archive [ROOT]` | Verify and bind an existing personal v4 archive. Use this for an existing external v1.3.1 archive. |
+| `relocate-archive ROOT` | After moving the entire root yourself, verify its identity and update the saved location. |
+| `clear-data-dir` | Remove the saved configuration, leaving archive files intact. |
 
-Use an absolute path. Avoid `..`, symlinks, junctions and overlap with the default personal archive. Check older custom configurations before upgrading. An unset or blank variable selects the default root. Switching roots **does not move, copy or merge data**. An empty root opens an empty archive. Unset the variable and restart to return to the default layout. Keep a single writer per archive.
+Omit `[ROOT]` to use the configured root. Windows stores the binding in `%LOCALAPPDATA%/LifeArchive/config.json`. Linux and macOS use `$XDG_CONFIG_HOME/life-archive/config.json` or `~/.config/life-archive/config.json`. Set `LIFE_ARCHIVE_CONFIG_PATH` to override the configuration file. A nonblank `LIFE_ARCHIVE_DATA_DIR` overrides the saved location for launch. While it is set, initialization and attachment affect that root without changing the saved binding. Unset it before managing your persistent archive.
+
+A missing drive, invalid database or mismatched bound `personal/archive_identity.json` stops startup. Reconnect the drive or restore the original identity file. No command moves or merges files. A Windows named mutex or nonblocking file lock on Linux/macOS prevents simultaneous use of the same workspace. Close the running instance before switching.
+
+For v1.2.0 (schema v3), the default archive still gets a verified SQLite copy in `migration_backups/` before migration to v4. Backup failure stops migration, and migration failure rolls back. Keep your own copies of photos and files. External attachment accepts v4 only and never upgrades an older archive.
 
 ## Batch import and historical AI responses
 
-Open 整理 → 批量导入. Select UTF-8 Markdown, TXT, CSV, folders, Notion export ZIPs or readable packages. Review skipped files, duplicates and associations before confirming. The local service allows 2,000 files per batch, 256 MiB uploaded and 512 MiB expanded. Split large edits when the confirmation exceeds 256 KiB. Portable imports allow up to 500 files per batch.
+Open 整理 → 收日记 → 批量导入. Select UTF-8 Markdown, TXT, CSV, folders, Notion export ZIPs or readable packages. Review skipped files, duplicates and associations before confirming. The local service allows 2,000 files per batch, 256 MiB uploaded and 512 MiB expanded. Split large edits when the confirmation exceeds 256 KiB. Portable imports allow up to 500 files per batch.
+
+Previews stay in memory for 15 minutes. If a preview expires, choose 重新校验原批次. Only uniquely matched, unchanged items carry edits forward. Check newly deselected duplicates. The server checks duplicates and links again under the write lock. An HTTP 409 pauses the import for review before you confirm again.
 
 Dates support day, month, year or unknown precision. A blank title stays distinct from the literal title 无题. Responses can stand alone and retain headings, quotes and tables. Explicit material IDs take priority. Conflicting IDs cause a skip. Linking to an existing entry requires a unique body match, checked again on confirmation. Missing capture dates stay unknown.
 
@@ -108,7 +122,7 @@ Open 阅读设置 → 备份与导出. Keep both types of ZIP confidential. They
 - **Full SQLite backup** is available from the local service. It preserves the database, trash, associated originals and display copies, a UTF-8 `snapshot.json` and a SHA-256 manifest. Use it to recover archive structure. Keep separate copies of external documents, preferences and desktop settings.
 - Portable HTML exports only the readable package. Browser storage depends on the browser, origin and page path. Renaming the HTML, clearing site data or restricting storage may hide previous changes.
 
-The commands below export, rehearse and restore. Omit the `.zip` suffix to export a directory bundle. Use `--scope fixture` for the demo. With a custom root, replace every example path with a separate location inside that root. Restore into a new or empty directory outside active workspaces.
+Close the running app first. The commands below export, rehearse and restore. Omit the `.zip` suffix to export a directory bundle. Use `--scope fixture` for the demo. With a custom root, replace every example path with a separate location inside that root. Restore into a new or empty directory outside active workspaces.
 
 ```sh
 python -B -m studio.backend.backup_restore export_backup data/backup.zip --scope personal
@@ -120,10 +134,11 @@ python -B -m studio.backend.backup_restore restore data/backup.zip --root data/r
 
 ## Development and tests
 
-Run from the repository root with a dedicated temporary data root. Run the backend suite in separate base and HEIC environments. Browser checks require Playwright and Chromium. Override tools and output with `LA_PYTHON`, `LA_PLAYWRIGHT`, `LA_TEST_BROWSER` and `LA_PORTABLE_FILE`. Install desktop dependencies and set `LA_DESKTOP_GUI_TEST=1` on an interactive Windows desktop for native checks.
+Run from a clean test checkout. Unset `LIFE_ARCHIVE_DATA_DIR` and point `LIFE_ARCHIVE_CONFIG_PATH` to an unused absolute file in a disposable directory outside the checkout. Run the backend suite in separate base and HEIC environments. Browser checks require Playwright and Chromium. Override tools and output with `LA_PYTHON`, `LA_PLAYWRIGHT`, `LA_TEST_BROWSER` and `LA_PORTABLE_FILE`. Install desktop dependencies and set `LA_DESKTOP_GUI_TEST=1` on an interactive Windows desktop for native selection and close-dialog checks. Leave it unset for headless runs.
 
 ```sh
 python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
+npm --prefix studio/frontend run build
 npm --prefix studio/frontend run build:portable-demo
 node studio/tests/test_encounter.mjs
 node studio/tests/portable_checks.mjs
@@ -132,6 +147,8 @@ node studio/frontend/checks/stage-motion.cjs
 node studio/frontend/checks/v13-entry.cjs
 node studio/frontend/checks/v13-export.cjs
 node studio/frontend/checks/v13-batch-import.cjs
+node studio/frontend/checks/v14-quotes.cjs
+node studio/frontend/checks/v14-intake.cjs
 ```
 
 ## Local security

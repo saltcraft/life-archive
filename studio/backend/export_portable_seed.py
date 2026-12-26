@@ -2,7 +2,6 @@
 import base64
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -31,8 +30,8 @@ def export(root):
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="portable-seed-") as directory:
         area = Path(directory).resolve()
-        os.environ["LIFE_ARCHIVE_DATA_DIR"] = str(area)
-        from . import db
+        from . import db, workspace
+        db.freeze(workspace.Context(area, "portable"))
         data = export(area / "fixture")
     seed = db.encoded(data)
     if sys.argv[1:] == ["--build-input"]:

@@ -45,15 +45,17 @@ export function usePage(root:RefObject<HTMLElement|null>) {
     for(const name of ['pointerdown','pointermove','pointerup','mousedown','auxclick','touchstart','wheel'])
       window.addEventListener(name,pointer,capture)
     window.addEventListener('keydown',e=>{
-      if(memoryOnly.current){
-        const delta=e.key==='BrowserBack'||(e.altKey && e.key==='ArrowLeft')?-1:
-          e.key==='BrowserForward'||(e.altKey && e.key==='ArrowRight')?1:0
-        if(delta){e.preventDefault();stepMemory(delta);return}
-      }
-      if(['Tab','Enter',' ','Escape','BrowserBack','BrowserForward'].includes(e.key) || e.key.startsWith('Arrow')) {
+      const delta=e.key==='BrowserBack'||(e.altKey && e.key==='ArrowLeft')?-1:
+        e.key==='BrowserForward'||(e.altKey && e.key==='ArrowRight')?1:0
+      const target=e.target
+      const editing=target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
+        || (target instanceof HTMLInputElement && ['text','search','number','date','month','week','datetime-local','time','url','email','tel','password'].includes(target.type))
+      if(editing && e.key!=='Tab' && !delta)return
+      if(delta || ['Tab','Enter',' '].includes(e.key) || e.key.startsWith('Arrow')) {
         mode('keyboard')
-        keyboardHistory.current=e.key.startsWith('Browser') || (e.altKey && (e.key==='ArrowLeft'||e.key==='ArrowRight'))
+        keyboardHistory.current=!!delta
       }
+      if(memoryOnly.current && delta){e.preventDefault();stepMemory(delta)}
     },{...capture,passive:false})
     writeNative('replaceState',page)
     const pop = () => {

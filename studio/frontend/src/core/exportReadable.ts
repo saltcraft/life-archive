@@ -4,6 +4,16 @@ import {downloadFile,type ArchiveKind} from '../api/adapter'
 import type {Block} from '../types/archive'
 import {storeZip} from './zip'
 
+function quoteDate(value?:string){
+  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:[0-5]\d)$/.test(value))return ''
+  // Date.parse normalizes impossible dates such as February 30. Reject them.
+  const day=value.slice(0,10),midnight=new Date(day+'T00:00:00Z')
+  const instant=Date.parse(value)
+  if(day.startsWith('0000')||!Number.isFinite(instant)||midnight.toISOString().slice(0,10)!==day)return ''
+  const local=new Date(instant+8*3600000)
+  return local.getUTCFullYear()>=1 && local.getUTCFullYear()<=9999?' · 摘于 '+local.toISOString().slice(0,10):''
+}
+
 const sha256Constants = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -25,6 +35,11 @@ export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
   }
 
+  return sha256Sync(bytes)
+}
+
+// Synchronous fallback also keeps portable lock checks and writes in one turn.
+export function sha256Sync(bytes:ArrayBuffer | Uint8Array) {
   const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   const state = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19])
@@ -158,7 +173,7 @@ export async function exportReadable(s:State){
         body_image_lines.push([body.length,marker]);body.push(marker)
       }
       for(const q of s.quotes.filter(q=>q.para_id===p.para_id && q.status==='user_confirmed').sort((a,b)=>a.char_start-b.char_start||a.quote_id.localeCompare(b.quote_id))){
-        quotes.push((e.entry_date||'日期未详')+' · ['+id+'](entries/'+urlPart(path.slice(8))+') · 第 '+p.seq_no+' 段\n\n'+q.quote_text);counts.quotes++
+        quotes.push((e.entry_date||'日期未详')+' · ['+id+'](entries/'+urlPart(path.slice(8))+') · 第 '+p.seq_no+' 段'+quoteDate(q.created_at)+'\n\n'+q.quote_text);counts.quotes++
       }
     }
     put(path,front(header)+[...images('hero_before_text').map(img),'# '+(e.title_raw||'无题')].join('\n\n')+'\n\n'+body.join('\n'))

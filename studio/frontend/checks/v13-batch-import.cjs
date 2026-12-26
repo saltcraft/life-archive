@@ -34,7 +34,8 @@ async function exercise(browser,url,zip,portable,heic){
   const btn=name=>page.getByRole('button',{name,exact:true})
   async function openBatch(){
     await btn('整理').click()
-    await btn('批量导入').click()
+    await btn('收日记').click()
+    await page.getByRole('tab',{name:'批量导入',exact:true}).click()
   }
   async function upload(){
     await openBatch()
@@ -102,7 +103,11 @@ async function exercise(browser,url,zip,portable,heic){
       const commits=[]
       page.on('request',r=>{if(r.url().endsWith('/imports/batch-commit'))commits.push(r.postDataBuffer().length)})
       const editMany=text=>page.locator('.batch-import input[name^=title]').evaluateAll((rows,value)=>{
-        for(const row of rows.slice(0,50))row.value=value
+        const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set
+        for(const row of rows.slice(0,50)){
+          set.call(row,value)
+          row.dispatchEvent(new Event('input',{bubbles:true}))
+        }
       },text)
       await editMany('虚'.repeat(2000))
       await submit.click({timeout:90000})
@@ -353,7 +358,7 @@ async function exercise(browser,url,zip,portable,heic){
       return [s.entries.length,s.photos.length]
     },portable)
     assert.deepEqual(counts,[8,9]);assert.deepEqual(errors,[]);assert.deepEqual(external,[])
-    console.log(portable?'portable':'HTTP','批量导入顶栏入口、查阅倒序、Notion 卡片与引用折叠、表格粗体、可读包判重和限额提示通过；reset=8/9 errors=0 external=0')
+    console.log(portable?'portable':'HTTP','收日记中的批量导入入口、查阅倒序、Notion 卡片与引用折叠、表格粗体、可读包判重和限额提示通过；reset=8/9 errors=0 external=0')
   }finally{await ctx.close()}
 }
 withFixture(async(browser,url,probe,checks)=>{

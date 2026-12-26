@@ -112,7 +112,12 @@ export async function exercise(browser,file,restricted){
       const rect=await button.boundingBox()
       for(const [x,y,dx,dy] of [[-1,0,'-100%','0%'],[1,0,'100%','0%'],[0,-1,'0%','-100%'],[0,1,'0%','100%']]){
         const cx=rect.x+rect.width/2,cy=rect.y+rect.height/2
-        await page.mouse.move(cx+x*(rect.width/2+5),cy+y*(rect.height/2+5));await page.waitForTimeout(270)
+        await page.mouse.move(cx+x*(rect.width/2+5),cy+y*(rect.height/2+5))
+        // DirectionalButton only samples the next edge once the previous ink has withdrawn.
+        await page.waitForFunction(()=>{
+          const el=document.querySelector('#stage-open')
+          return el&&!el.hasAttribute('data-filled')&&!el.querySelector('.button-inverse').getAnimations().length
+        })
         await page.mouse.move(cx+x*(rect.width/2-4),cy+y*(rect.height/2-4))
         assert.deepEqual(await button.evaluate(el=>[el.style.getPropertyValue('--fill-x'),el.style.getPropertyValue('--fill-y')]),[dx,dy])
       }
@@ -232,18 +237,21 @@ export async function exercise(browser,file,restricted){
       await pick('F005');await btn('确认候选').click()
       await page.locator('[data-clue-id="F005-Q1"]').waitFor({state:'attached'})
       await btn('提醒').click()
-      await page.getByRole('radio',{name:'待整理',exact:true}).waitFor()
-      await page.getByRole('radio',{name:'全部符合',exact:true}).check()
-      assert.equal(await page.getByRole('group',{name:'筛选项',exact:true}).count(),1)
-      await page.getByRole('radio',{name:'待整理',exact:true}).check()
+      const reminders=page.getByRole('tablist',{name:'提醒类别'})
+      await reminders.waitFor()
+      assert.deepEqual(await reminders.getByRole('tab').allTextContents(),['待摘句','未关联回应'])
+      await reminders.getByRole('tab',{name:'未关联回应'}).click()
+      await btn('暂不关联').first().waitFor()
+      await reminders.getByRole('tab',{name:'待摘句'}).click()
       await btn('暂不摘句').first().click()
-      await page.getByRole('radio',{name:'暂不处理',exact:true}).check()
+      await btn('暂不处理（1）').click()
       await btn('恢复提醒').first().click()
       await btn('收日记').click()
       await page.getByLabel('原题（可选）',{exact:true}).fill('虚构测试资料')
       await page.getByLabel('篇目日期',{exact:true}).fill('2026-11-25')
       await page.getByLabel('原文',{exact:true}).fill('虚构暂存箱清除验证段落\n\n先读这行————————再读这行')
       await btn('收下日记').click()
+      await btn('历史回应').click()
       await page.getByLabel('回应原题').fill('虚构测试资料')
       await page.getByLabel('回应全文').fill('虚构测试资料')
       await btn('保存回应').click()

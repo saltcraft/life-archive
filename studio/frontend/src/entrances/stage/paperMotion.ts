@@ -28,7 +28,7 @@ function finishOnInput(animations: Animation[], cleanup: () => void, interrupt: 
   return finish
 }
 
-const openingKey = 'la.scheme-a.cover-v2.opened'
+const openingKey = 'la.cover-v2.opened'
 let openedHere = false
 export function openCover(stage: HTMLElement, reduced: boolean) {
   if (openedHere) return

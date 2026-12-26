@@ -1,7 +1,7 @@
 import {createPortal} from 'react-dom'
 import {useEffect} from 'react'
 import {AnimatePresence,motion} from 'framer-motion'
-import {useReducedMotionPreference} from './entrances/scheme-a/paperMotion'
+import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 
 export function SaveToast({notice,close,host}:{host?:HTMLElement|null;notice?:{message:string;key:number;tone?:'ok'|'warn'};close:()=>void}) {
   const reduced=useReducedMotionPreference()
