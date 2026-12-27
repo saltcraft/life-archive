@@ -89,8 +89,12 @@ export class LocalDemoAdapter implements DataAdapter {
   private preferences:ReadingPrefs
   constructor(){
     this.state=this.loadState(this.initial())
-    const stored=this.readStore<ReadingPrefs & {stage_motion?:unknown;book_breath?:unknown}>(this.key+'.prefs',defaults)
-    const prefs={...defaults,...stored}
+    const stored=this.readStore<Partial<ReadingPrefs> & {stage_motion?:unknown;book_breath?:unknown}>(this.key+'.prefs',defaults)
+    if(!stored || typeof stored!=='object' || Array.isArray(stored)){
+      this.preferences=defaults
+      return
+    }
+    const prefs='theme' in stored?{...stored}:{...defaults,...stored}
     delete prefs.stage_motion
     delete prefs.book_breath
     this.preferences=validReadingPrefs(prefs)?prefs:defaults

@@ -657,7 +657,7 @@ def probe(mode):
         t.assertEqual(path, db.DATA)
         with patch("importlib.util.find_spec", return_value=True), patch.object(desktop, "serving"), patch.object(subprocess, "Popen") as popen:
             popen.return_value.__enter__.return_value.poll.return_value = 0
-            desktop.native_session(SimpleNamespace(host="127.0.0.1:1",prefix="/"), "fixture",
+            desktop.native_session(SimpleNamespace(host="127.0.0.1:1",prefix="/",root=db.DEMO), "fixture",
                                    path/"profile", path/"icon", path/"record", desktop.Windows())
             child = json.loads(popen.return_value.__enter__.return_value.stdin.write.call_args.args[0])
         t.assertEqual(Path(child["data_dir"]), path)

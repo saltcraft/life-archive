@@ -93,6 +93,14 @@ def static_asset(route):
     return mime, path.read_bytes()
 
 
+def render_index_html(root):
+    mime, template = static_asset("")
+    pref = preferences.first_theme(root)
+    theme = "dark" if pref == "dark" else "light"
+    attrs = f'<html lang="zh-CN" data-theme-pref="{pref}" data-theme="{theme}">'
+    return mime, template.replace(b'<html lang="zh-CN">', attrs.encode("ascii"), 1)
+
+
 def single(c, sql, args):
     data = db.rows(c,sql,args)
     if not data:
@@ -381,12 +389,28 @@ class Application:
                 return "200 OK", Download(file,filename,blob=blob)
         if path == "" or path.startswith("assets/"):
             try:
-                return "200 OK", static_asset(path)
+                return "200 OK", static_asset(path) if path else render_index_html(self.root)
             except FileNotFoundError:
                 raise KeyError("asset") from None
         if path == "prefs":
-            return "200 OK", preferences.read(self.root)
+            try:
+                return "200 OK", preferences.read(self.root)
+            except preferences.Invalid:
+                return "400 Bad Request", {"code": "prefs_invalid"}
+            except preferences.Unavailable:
+                return "503 Service Unavailable", {"code": "prefs_io"}
         if path == "session":
+            # A live HTTP server can outlast a disconnected workspace.
+            if self.root == db.PERSONAL and db.IS_EXTERNAL_DATA:
+                db.context().verify()
+            else:
+                path = db.local(self.root / (self.scope + ".sqlite"))
+                for suffix in ("-wal", "-shm", "-journal"):
+                    db.local(str(path) + suffix)
+                with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as c:
+                    if c.execute("PRAGMA user_version").fetchone() != (db.VERSION,):
+                        raise ValueError("schema version")
+                    c.execute("SELECT 1 FROM entries LIMIT 1")
             return "200 OK", dict(heif_supported=photo_import.HEIF_AVAILABLE,scope=self.scope,writable=True,session_token=self.token,allow_scope_switch=False,
                                   label=importer.LABEL if self.scope=="fixture" else None)
         with closing(db.connect(self.root)) as c:

@@ -9,13 +9,14 @@ import sys, tempfile, threading, json
 from pathlib import Path
 from contextlib import closing
 from studio.backend import db,server
-assert sys.argv[1:]==["--scope","fixture"]
+assert sys.argv[1:] in (["--scope","fixture"],["--scope","fixture","--lease"])
 checks=db.local(db.DATA/"checks")
 checks.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(dir=checks,prefix="ui-v11-") as area:
     root=Path(area)/"fixture"
     site=server.Application("fixture",root)
-    http=server.listener(site)
+    from studio.backend.desktop_app import TabLease
+    http=server.listener(TabLease(site) if "--lease" in sys.argv else site)
     threading.Thread(target=http.run,daemon=True).start()
     print("http://"+site.host+site.prefix,flush=True)
     for command in sys.stdin:
@@ -419,9 +420,9 @@ async function exercise(browser,url,size,reduced,probe){
   }catch(e){throw new Error(phase+' '+size.width+' '+JSON.stringify(await page.evaluate(()=>({page:document.querySelector('.studio')?.className,focus:document.activeElement?.tagName,members:document.querySelectorAll('.member-wall button').length})))+': '+e.stack+'; page errors '+errors.join('|'))}
   finally{await ctx.close()}
 }
-async function withFixture(suite){
+async function withFixture(suite,{lease=false}={}){
   const checks=workspace()
-  const proc=spawn(python,['-E','-B','-X','utf8','-u','-c',service,'--scope','fixture'],{stdio:['pipe','pipe','inherit'],windowsHide:true,cwd:root,env:{...process.env,LIFE_ARCHIVE_DATA_DIR:checks}})
+  const proc=spawn(python,['-E','-B','-X','utf8','-u','-c',service,'--scope','fixture',...(lease?['--lease']:[])],{stdio:['pipe','pipe','inherit'],windowsHide:true,cwd:root,env:{...process.env,LIFE_ARCHIVE_DATA_DIR:checks}})
   const lines=createInterface({input:proc.stdout})[Symbol.asyncIterator]()
   const stopped=new Promise(resolve=>proc.on('exit',resolve))
   let browser

@@ -32,6 +32,11 @@ def until(probe, seconds):
     raise AssertionError("timed out waiting for " + probe.__name__)
 
 
+def icon_pixels(tone, pixels):
+    """Count pixels visibly different from the adjacent, measured caption."""
+    return sum(any(abs((c >> s & 255) - (tone >> s & 255)) > 24 for s in (0, 8, 16)) for c in pixels)
+
+
 def caption_pixels(hwnd, client_x, client_y):
     """Render only this fixture window's caption strip, independent of any overlapping app."""
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -58,10 +63,9 @@ def caption_pixels(hwnd, client_x, client_y):
         # A maximized window can have a resize frame beyond the visible monitor edge.
         # Measure the caption inside that frame while still covering the icon slot.
         start = max(10, client_x + 1)
-        dark = sum(max(c & 255, c >> 8 & 255, c >> 16 & 255) < 160
-                   for y in range(max(5, mid-8), min(client_y, mid+9)) for x in range(start, start + 28)
-                   for c in [pixel(dc, x, y)])
-        return tone, dark
+        slot = (pixel(dc, x, y) for y in range(max(6, mid-8), min(client_y-3, mid+9))
+                for x in range(start, start + 28))
+        return tone, icon_pixels(tone, slot)
     finally:
         select(dc, old)
         destroy(strip)
@@ -132,6 +136,7 @@ async function run() {
       case 'backdrop': {
         const prompt=page.getByRole('dialog',{name:'离开前确认'})
         await prompt.waitFor()
+        assert.equal(await prompt.evaluate(el=>getComputedStyle(el).colorScheme),'dark')
         assert.equal(await page.locator('dialog.archive-confirm[open]').count(),1)
         assert.equal(await prompt.locator('h2').innerText(),'离开前确认')
         assert.equal(await prompt.locator('p').innerText(),'尚有未收纳的日记、历史回应或未完成的批量导入。关闭后将丢失这些内容。')
@@ -269,6 +274,62 @@ async function run() {
         await page.locator('.page-stage .quote-spread').waitFor()
         assert.equal(await cover.getAttribute('data-clue-id'), clueId)
         break
+      case 'rapid-middle':
+      case 'rapid-last': {
+        const {rapidChange}=require('./studio/frontend/checks/v15-theme.cjs')
+        const middle=process.argv[2]==='rapid-middle'
+        await page.waitForFunction(()=>typeof window.pywebview?.api?.set_caption_tone==='function')
+        await button('阅读设置').click()
+        await page.evaluate(()=>{
+          const api=window.pywebview.api
+          window.originalTone=api.set_caption_tone
+          window.tones=[]
+          api.set_caption_tone=async tone=>{
+            const ok=await window.originalTone(tone)
+            if(ok)window.tones.push(tone)
+            return ok
+          }
+        })
+        try {
+          await rapidChange(page,url,middle?2:3)
+          if(!middle)assert.deepEqual(await page.evaluate(()=>window.tones),['stage-dark','stage'])
+        } finally {
+          await page.evaluate(()=>{window.pywebview.api.set_caption_tone=window.originalTone})
+        }
+        await button('关闭设置').click()
+        await page.locator('dialog[open]').waitFor({state:'hidden'})
+        break
+      }
+      case 'system': {
+        await page.locator('html[data-theme-pref=system] .fixture-label').waitFor()
+        await page.waitForFunction(()=>typeof window.pywebview?.api?.set_caption_tone==='function')
+        await page.evaluate(()=>{
+          const api=window.pywebview.api,original=api.set_caption_tone
+          window.systemTones=[]
+          api.set_caption_tone=async t=>{
+            const ok=await original(t)
+            if(ok)window.systemTones.push(t)
+            return ok
+          }
+        })
+        const first=await page.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches)
+        for(const dark of [!first,first]){
+          await page.emulateMedia({colorScheme:dark?'dark':'light'})
+          await page.waitForFunction(t=>document.documentElement.dataset.theme===t &&
+            window.systemTones.at(-1)===(t==='dark'?'stage-dark':'stage'),dark?'dark':'light')
+        }
+        break
+      }
+      case 'dark':
+      case 'light': {
+        const dark=process.argv[2]==='dark'
+        await button('阅读设置').click()
+        await button(dark?'暗纸':'暖纸').click()
+        await button('关闭设置').click()
+        await page.locator('dialog[open]').waitFor({state:'hidden'})
+        await page.waitForFunction(t=>document.documentElement.dataset.theme===t,process.argv[2])
+        break
+      }
       case 'stage': {
         await page.waitForFunction(() => typeof window.pywebview?.api?.set_caption_tone === 'function')
         assert.deepEqual(await page.evaluate(() => Object.keys(window.pywebview.api).sort()), ['close_prompt_ack','close_prompt_result','set_caption_tone','set_dirty','toggle_fullscreen'])
@@ -280,15 +341,23 @@ async function run() {
         }))
         assert.equal(await page.locator('.window-controls,.window-drag,meta[name="la-desktop-frame"]').count(), 0)
         await page.evaluate(async () => {
-          try { await window.pywebview.api.set_caption_tone('invalid') }
-          catch { return }
-          throw Error('invalid caption tone accepted')
+          for(const invalid of ['invalid','dark','stage-dark ',null,true,1,[]]){
+            try { await window.pywebview.api.set_caption_tone(invalid) }
+            catch { continue }
+            throw Error('invalid caption tone accepted')
+          }
         })
         // Use a reachable unapproved origin, with no internet dependency.
         let received = 0
         const sink = http.createServer((_, reply) => {
           received++
           reply.end('unexpected navigation')
+        })
+        // WebView2 can preconnect without ever sending an HTTP request.
+        const sockets = new Set()
+        sink.on('connection', socket => {
+          sockets.add(socket)
+          socket.once('close', () => sockets.delete(socket))
         })
         await new Promise(resolve => sink.listen(0, '127.0.0.1', resolve))
         try {
@@ -298,7 +367,9 @@ async function run() {
           assert.equal(page.url() === url, true, 'unapproved navigation changed the displayed page')
           assert.equal(received, 0, 'unapproved origin received a request')
         } finally {
-          await new Promise(resolve => sink.close(resolve))
+          const closed = new Promise(resolve => sink.close(resolve))
+          for (const socket of sockets) socket.destroy()
+          await closed
         }
         const chooser = page.waitForEvent('filechooser')
         await page.evaluate(() => {
@@ -385,6 +456,20 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(cleanup)
         self.profile = self.work / "profile"
         self.root = self.work / "fixture"
+
+    def test_caption_icon_negative_control(self):
+        from studio.backend.native_window import TONES
+        with Image.open(BytesIO(app_icon.ico_bytes())) as ico:
+            icon = ico.ico.getimage((16, 16)).convert("RGBA")
+            for tone, background in TONES.values():
+                slot = Image.new("RGB", (28, 17), background)
+
+                def pixels():
+                    return (r | g << 8 | b << 16 for r, g, b in (slot.getpixel((x, y)) for x in range(28) for y in range(17)))
+
+                self.assertEqual(icon_pixels(tone, pixels()), 0)
+                slot.paste(icon, (5, 0), icon)
+                self.assertGreater(icon_pixels(tone, pixels()), 8)
 
     def test_book_and_inline_icons(self):
         path = app_icon.write_icon(self.work / "book.ico")
@@ -576,6 +661,13 @@ class DesktopTests(unittest.TestCase):
     def test_dirty_fallback(self):
         self.check_window(True, scenario="fallback")
 
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("LA_DESKTOP_GUI_TEST") == "1",
+                         "Windows WebView2 requires LA_DESKTOP_GUI_TEST=1")
+    def test_system_registry_fallback(self):
+        for fault in ("denied", "wrong_type"):
+            with self.subTest(fault=fault):
+                self.check_window(True, scenario=fault)
+
     def check_window(self, native, *, default_profile=False, scenario=None):
         # Insist on real Chrome even if an operator configured another default.
         chrome = desktop.browser_path()
@@ -591,6 +683,29 @@ class DesktopTests(unittest.TestCase):
         env = dict(os.environ, LA_APP_BROWSER="" if native else str(chrome),
                    LA_DESKTOP_ENGINE="webview2" if native else "chrome")
         if native:
+            from studio.backend import preferences, workspace
+            if scenario in ("denied", "wrong_type"):
+                preferences.write(self.root, preferences.DEFAULTS | {"theme": "system"})
+                # Substitute only the launcher's registry read. The actual WebView2 runs unmodified.
+                launcher = """
+from unittest.mock import MagicMock, patch
+from studio.backend import desktop_app as desktop
+import sys
+original = desktop.initial_theme
+reg = MagicMock(REG_DWORD=4)
+reg.QueryValueEx.side_effect = [PermissionError() if sys.argv.pop(1) == "denied" else (0, 1)]
+def resolve(root):
+    with patch.dict(sys.modules, winreg=reg):
+        result = original(root)
+    reg.QueryValueEx.assert_called_once()
+    assert result == "light"
+    return result
+with patch.object(desktop, "initial_theme", resolve):
+    sys.exit(desktop.main())
+"""
+                args[5:7] = ["-c", launcher, scenario]
+            else:
+                preferences.write(self.root, preferences.DEFAULTS | {"theme": "dark"})
             with socket.socket() as reserve:
                 reserve.bind(("127.0.0.1",0))
                 debug_port = reserve.getsockname()[1]
@@ -658,6 +773,10 @@ class DesktopTests(unittest.TestCase):
             with closing(HTTPConnection("127.0.0.1", port, timeout=2)) as client:
                 client.request("GET", "/favicon.ico")
                 self.assertEqual(client.getresponse().read(), app_icon.ico_bytes())
+            if scenario in ("denied", "wrong_type"):
+                control("system")
+                self.assertEqual(preferences.read(self.root)["theme"], "system")
+                scenario = "clean"
             if scenario:
                 get_window = desktop.bind(u, "GetWindow", w.HWND, w.HWND, w.UINT)
                 def dialog():
@@ -691,6 +810,8 @@ class DesktopTests(unittest.TestCase):
                             control(action)
                             self.assertIsNone(proc.poll())
                             self.assertFalse(dialog())
+                            with self.assertRaises(workspace.Busy), workspace.own(self.root, "fixture"):
+                                self.fail("cancel released workspace")
                             self.assertTrue(win.post(hwnd, 0x10, 0, 0))
                         control("close-prompt")
                         self.assertFalse(dialog())
@@ -751,8 +872,14 @@ class DesktopTests(unittest.TestCase):
                     self.assertTrue(u.GetWindowLongW(w.HWND(hwnd), -20) & 1)  # WS_EX_DLGMODALFRAME
                     self.assertTrue(has_native_icons())
                     outer, inner = bounds(), client_bounds()
-                    actual = caption_pixels(hwnd, inner[0] - outer[0], inner[1] - outer[1])
-                    self.assertEqual(actual, (tone, 0), 'caption color and dark icon pixels')
+                    actual, residual = caption_pixels(hwnd, inner[0] - outer[0], inner[1] - outer[1])
+                    self.assertEqual(actual, tone, "caption color")
+                    self.assertEqual(residual, 0, "icon slot differs from measured caption")
+                    read = desktop.bind(ctypes.WinDLL("dwmapi"), "DwmGetWindowAttribute", w.LONG,
+                                        w.HWND, w.DWORD, w.LPVOID, w.DWORD)
+                    dark = w.DWORD()
+                    self.assertEqual(read(hwnd, 20, ctypes.byref(dark), ctypes.sizeof(dark)), 0)
+                    self.assertEqual(bool(dark.value), tone in (0x202422, 0x222725, 0x252B23))
                 def enter_fullscreen():
                     control("fullscreen")
                     r = info.monitor
@@ -760,6 +887,8 @@ class DesktopTests(unittest.TestCase):
                     self.assertEqual(client_bounds(), bounds())
                     self.assertFalse(u.GetWindowLongW(w.HWND(hwnd), -16) & (0xC00000 | 0x40000))
                     self.assertFalse(u.IsZoomed(w.HWND(hwnd)))
+                check_frame(0x202422)
+                control("light")
                 check_frame(0xEEF3F5)
                 control("stage")
                 control("quote")
@@ -769,8 +898,12 @@ class DesktopTests(unittest.TestCase):
                                check=True, timeout=55, cwd=db.PROJECT)
                 enter_fullscreen()
                 control("paper")
+                control("dark")
+                self.assertEqual(client_bounds(), bounds())
                 control("fullscreen")
                 until(lambda: bounds() == original and not u.IsZoomed(w.HWND(hwnd)), 5)
+                check_frame(0x222725)
+                control("light")
                 check_frame(0xEFF4F6)
                 self.assertTrue(win.post(hwnd, 0x112, 0xF030, 0))  # SC_MAXIMIZE
                 until(lambda: u.IsZoomed(w.HWND(hwnd)), 5)
@@ -780,6 +913,9 @@ class DesktopTests(unittest.TestCase):
                 control("fullscreen")
                 until(lambda: u.IsZoomed(w.HWND(hwnd)) and bounds() == maximized, 5)
                 check_frame(0xEDF0EC)
+                control("dark")
+                check_frame(0x252B23)
+                control("light")
                 area = info.work
                 x1,y1,x2,y2 = client_bounds()
                 self.assertTrue(area.left <= x1 < x2 <= area.right and area.top <= y1 < y2 <= area.bottom)
@@ -788,6 +924,13 @@ class DesktopTests(unittest.TestCase):
                 control("home")
                 control("cover")
                 control("refresh")
+                # Keep CDP request interception separate from the navigation guard probe.
+                control("dark")
+                check_frame(0x202422)
+                control("rapid-middle")
+                check_frame(0xEEF3F5)
+                control("rapid-last")
+                check_frame(0xEEF3F5)
                 win.show(hwnd, 6)
             else:
                 audit = """

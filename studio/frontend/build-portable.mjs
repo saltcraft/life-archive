@@ -55,8 +55,21 @@ const js = files.filter(f=>f.type==='chunk'), css = files.filter(f=>f.fileName.e
 if(js.length!==1 || css.length!==1 || files.length!==2) throw Error('Expected one script and one stylesheet')
 const template = await readFile(path.join(frontend,'index.html'),'utf8')
 const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src data: blob:; base-uri 'none'; form-action 'none'"
+// Resolve before the stylesheet or body exists. The seed and storage key share this build's version.
+const firstPaint = `(()=>{
+  const root=document.documentElement
+  let pref='light'
+  try {
+    const p=JSON.parse(localStorage.getItem('la.portable.1.${version}.'+location.pathname+'.prefs'))
+    if(p && (p.theme==='dark'||p.theme==='system') &&
+       Number.isInteger(p.font) && p.font>=0 && p.font<=3 && typeof p.resume==='boolean' &&
+       Object.keys(p).every(k=>['font','resume','theme','stage_motion','book_breath'].includes(k)))pref=p.theme
+  } catch {}
+  root.dataset.themePref=pref
+  root.dataset.theme=pref==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):pref
+})()`
 const html = template.replace('<head>',()=>'<head><meta http-equiv="Content-Security-Policy" content="'+csp+'">')
-  .replace('</head>',()=>'<style>'+String(css[0].source).replace(/<\/style/gi,'<\\/style')+'</style></head>')
+  .replace('</head>',()=>'<script>'+firstPaint+'</script><style>'+String(css[0].source).replace(/<\/style/gi,'<\\/style')+'</style></head>')
   .replace('<script type="module" src="./src/main.tsx"></script>',()=>
     '<script type="application/json" id="portable-seed" data-version="'+version+'">'+seed.replace(/</g,'\\u003c')+'</script>\n<script>'+
     js[0].code.replace(/<\/script/gi,'<\\/script')+'</script>')

@@ -1,6 +1,6 @@
 import {BatchError} from '../core/batchImport'
 import type {DatePrecision} from '../core/displayDate'
-import {downloadFile,type ExportKind,type ExportReceipt,validReadingPrefs} from './adapter'
+import {PrefsReadError,downloadFile,type ExportKind,type ExportReceipt,validReadingPrefs} from './adapter'
 import type { DataAdapter, ArchiveItem, ArchiveOperation, BinItem, Album, AlbumSummary, Hit, Queue, Photo, Simulation, ReadingPrefs, PhotoMetadata } from './adapter'
 import type { DiscoveryItem } from '../entrances/types'
 import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
@@ -70,13 +70,21 @@ export class HttpAdapter implements DataAdapter {
       ...(op.action==='purge'?{confirm:'purge'}:{})})
   }
   async prefs():Promise<ReadingPrefs> {
-    const prefs=await this.json<ReadingPrefs>('prefs')
-    if(!validReadingPrefs(prefs))throw Error('阅读设置无效')
+    const response=await fetch(new URL('prefs',this.base),{cache:'no-store'})
+    const prefs=await response.json()
+    if(!response.ok){
+      if(prefs?.code==='prefs_io')throw new PrefsReadError('阅读设置文件无法访问')
+      if(prefs?.code==='prefs_invalid')throw new PrefsReadError('阅读设置文件已损坏')
+      throw Error('工作区读取失败')
+    }
+    if(!validReadingPrefs(prefs))throw new PrefsReadError('阅读设置格式已损坏')
     return prefs
   }
   async savePrefs(prefs:ReadingPrefs) {
     if(!validReadingPrefs(prefs))throw Error('阅读设置无效')
-    return this.json<ReadingPrefs>('prefs',{method:'POST',headers:{'Content-Type':'application/json','X-LA-Session-Token':this.token},body:JSON.stringify(prefs)})
+    const saved=await this.json<ReadingPrefs>('prefs',{method:'POST',headers:{'Content-Type':'application/json','X-LA-Session-Token':this.token},body:JSON.stringify(prefs)})
+    if(!validReadingPrefs(saved))throw Error('阅读设置无效')
+    return saved
   }
   previewBatch(files:File[]){
     const body=new FormData()

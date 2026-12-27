@@ -16,7 +16,8 @@ import {ArchiveRevision,Lookup,PhotoView,RouteLayer,useResource} from './workspa
 import {PhotoGallery,type GalleryPlace} from './PhotoGallery'
 import {SaveToast} from './SaveToast'
 import {TrashControls,BinList} from './ArchiveTrash'
-import {defaultReadingPrefs} from './api/adapter'
+import {firstPrefs,usePaperTheme,type CaptionTone} from './core/theme'
+import {defaultReadingPrefs,PrefsReadError} from './api/adapter'
 import type {ReadingPrefs,ArchiveOperation,DataAdapter,StorageStatus} from './api/adapter'
 import {Curation} from './curation'
 import type {Desk} from './core/navigation'
@@ -95,12 +96,6 @@ function Studio() {
   const {page, open, replace, reset, back, markVisibility} = usePage(studio)
   const captionTone = page.kind==='stage' ? 'stage' : page.kind==='reply' ? 'reply' : 'paper'
   useEffect(()=>{
-    const sync = () => { void window.pywebview?.api?.set_caption_tone?.(captionTone).catch(()=>{}) }
-    sync()
-    window.addEventListener('pywebviewready',sync)
-    return ()=>window.removeEventListener('pywebviewready',sync)
-  },[captionTone])
-  useEffect(()=>{
     const shortcut = (event: KeyboardEvent) => {
       if(!window.pywebview)return
       if(event.key==='F11'){
@@ -135,8 +130,10 @@ function Studio() {
   const currentItem=pool.current.byKey.get(trail.trail[trail.cursor])
   const canStepBack=trail.cursor>0
   const canStepForward=pool.current.byKey.size>1
-  const [prefs,setPrefs]=useState<ReadingPrefs>(defaultReadingPrefs), [prefsReady,readyPrefs]=useState(false)
-  const {font,resume}=prefs
+  const [prefs,setPrefs]=useState<ReadingPrefs>(firstPrefs), [prefsReady,readyPrefs]=useState(false)
+  const [prefsWarning,setPrefsWarning]=useState('')
+  const {font,resume,theme}=prefs
+  usePaperTheme(theme,prefsReady,captionTone)
   const prefWrites=useRef(Promise.resolve()), desiredPrefs=useRef(prefs), savedPrefs=useRef(prefs)
   const [confirmReset,askReset]=useState(false)
   const [storage,setStorage]=useState<StorageStatus>(()=>api.storageStatus?.()??{degraded:false})
@@ -185,9 +182,22 @@ function Studio() {
   useEffect(() => {
     let live = true
     if(prefsReady)return
-    Promise.all([api.session(),api.prefs()]).then(([s,p])=>{
-      if(live){setSession(s);setPrefs(p);desiredPrefs.current=p;savedPrefs.current=p;readyPrefs(true)}
-    }).catch(()=>{if(live)setMessage('本机设置暂时无法读取。')})
+    async function load(){
+      const s=await api.session()
+      if(!live)return
+      let p:ReadingPrefs
+      try{p=await api.prefs()}
+      catch(error){
+        if(!(error instanceof PrefsReadError))throw error
+        if(!live)return
+        setPrefsWarning(error.message+'，暂用默认暖纸。请修复后刷新，原文件不会被覆盖。')
+        p=defaultReadingPrefs
+      }
+      if(!live)return
+      setSession(s);setMessage('');setPrefs(p)
+      desiredPrefs.current=p;savedPrefs.current=p;readyPrefs(true)
+    }
+    load().catch(()=>{if(live)setMessage('本机工作区暂时无法读取。')})
     return ()=>{live=false}
   }, [attempt,prefsReady])
   useEffect(()=>{
@@ -214,7 +224,7 @@ function Studio() {
     return ()=>{live=false}
   },[attempt,session])
   function changePrefs(change:Partial<ReadingPrefs>){
-    if(!prefsReady)return
+    if(!prefsReady||prefsWarning)return
     const next={...desiredPrefs.current,...change}
     if(change.resume===false){entryMarks.current.clear();replyMarks.current.clear()}
     desiredPrefs.current=next;setPrefs(next);setMessage('')
@@ -226,6 +236,7 @@ function Studio() {
     })
   }
   useEffect(() => {
+    if(!session)return
     function key(e: KeyboardEvent) {
       if ((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='k' && !document.querySelector('dialog[open]')) {
         e.preventDefault();setPaletteReady(true);setQuick(true);return
@@ -236,12 +247,13 @@ function Studio() {
     }
     window.addEventListener('keydown',key)
     return () => window.removeEventListener('keydown',key)
-  }, [page.kind,back])
+  }, [page.kind,back,session])
   useLayoutEffect(() => {
     const stage = studio.current?.querySelector<HTMLElement>('.cover-stage')
     if (stage && page.kind === 'stage') return openCover(stage,reduced)
   }, [items.length,page.kind,reduced])
   useLayoutEffect(() => {
+    if(!session)return
     const previous = prev.current
     prev.current = page.kind
     const root = studio.current
@@ -274,7 +286,7 @@ function Studio() {
         return ()=>arrival.cancel()
       }
     }
-  }, [page, reduced])
+  }, [page, reduced,session])
   const step = useCallback((d: -1|1) => {
     const next=stepEncounter(pool.current,encounter.current,d)
     if(next===encounter.current)return
@@ -351,6 +363,10 @@ function Studio() {
   const innerReturn=page.kind==='entry'?(origins[entryVia??'']??'回到封面'):
     page.kind==='reply'?(page.entry?'返回正文':'返回查阅'):
     page.kind==='photo' && page.via==='stage'?'回到封面':page.kind==='photo' && page.via==='albums'?'返回照片页':'返回上一层'
+  if(!session)return <ArchiveRevision.Provider value={attempt}><div ref={studio} className="studio page-stage"><main className="stage"><p role="status">
+    {message || <DelayedStatus>正在打开工作区…</DelayedStatus>}
+    {message && <button onClick={()=>setAttempt(n=>n+1)}>重试</button>}
+  </p></main></div></ArchiveRevision.Provider>
   return <ArchiveRevision.Provider value={attempt}><div ref={studio} className={'studio page-'+page.kind+(page.kind==='reply'?' on-reply':'')}>
     <TrashControls api={api} enabled={!!session?.writable} changed={archiveChanged} notify={notify}>
     <header className="masthead">
@@ -385,14 +401,20 @@ function Studio() {
       onReply={(id,from) => {focus.current.reply=from; open({kind:'reply',entry:readerId,reply:id})}} back={leaveArticle}/>}</AnimatePresence>
     <AnimatePresence>{page.kind==='reply' && <ReplyView key={page.reply} resume={resume?replyMarks.current.get(page.reply)?.mark:undefined} remember={mark=>{if(resume)replyMarks.current.set(page.reply,{entry:page.entry,mark})}} id={page.reply} api={api} back={back} backLabel={page.entry?'返回正文':'返回查阅'}/>}</AnimatePresence>
     {session?.scope==='fixture' && <div className={'fixture-label'+(import.meta.env.VITE_PORTABLE_DEMO==='1'?' is-portable':'')}>{import.meta.env.VITE_PORTABLE_DEMO==='1'?'虚构演示 · 仅存本地浏览器':'虚构测试资料'}</div>}
+    {prefsWarning && !settingsOpen && page.kind==='stage' && <p className="notice" role="alert">{prefsWarning}</p>}
     {message && items.length>0 && !settings.current?.open && <p className="notice" role="status">{message}</p>}
     <PaperDialog dialogRef={settings} open={settingsOpen} className="settings-panel" title="阅读设置"
       onDismiss={()=>setSettingsOpen(false)} onClosed={()=>{askReset(false);setSettingsReady(false);setExportStatus('')}}>
       {settingsReady && <div key="settings-content">
       <div className="dialog-heading"><h2 id="settings-title">阅读设置</h2><button aria-label="关闭设置" onClick={()=>setSettingsOpen(false)}>×</button></div>
       {storage.degraded && <p className="settings-storage-note">当前修改仅本次打开有效、刷新后会丢失。</p>}
-      <fieldset disabled={!prefsReady}><legend>正文字体</legend><div className="font-options">{fonts.map((name,i)=><button key={name} aria-pressed={font===i} onClick={()=>changePrefs({font:i})}>{name}</button>)}</div></fieldset>
-      <label className="resume-option"><input type="checkbox" disabled={!prefsReady} checked={resume} onChange={e=>changePrefs({resume:e.target.checked})}/> 短暂折返时续读原段</label>
+      {prefsWarning && <p role="alert" className="settings-storage-note">{prefsWarning}</p>}
+      <fieldset disabled={!prefsReady||!!prefsWarning}><legend>纸色</legend>
+        <div className="theme-options">{([['light','暖纸'],['dark','暗纸'],['system','跟随系统']] as const).map(([value,label])=>
+          <button key={value} aria-pressed={theme===value} onClick={()=>changePrefs({theme:value})}>{label}</button>)}</div>
+      </fieldset>
+      <fieldset disabled={!prefsReady||!!prefsWarning}><legend>正文字体</legend><div className="font-options">{fonts.map((name,i)=><button key={name} aria-pressed={font===i} onClick={()=>changePrefs({font:i as ReadingPrefs['font']})}>{name}</button>)}</div></fieldset>
+      <label className="resume-option"><input type="checkbox" disabled={!prefsReady||!!prefsWarning} checked={resume} onChange={e=>changePrefs({resume:e.target.checked})}/> 短暂折返时续读原段</label>
       <p className="reading-hint">阅读正文时，静置 7 秒或按 F 进入留白。移动鼠标或滚动即可唤回。</p>
       {session?.scope==='fixture' && <div className="reset-fixture"><PanelSwap identity={String(confirmReset)}>
         {confirmReset?<div role="group" aria-label="确认重置虚构演练集"><p>恢复初始演练集会清除新增条目、照片登记与整理结果。已选图片的只读副本及阅读偏好会保留。</p>
@@ -407,7 +429,7 @@ function Studio() {
           :<p>完整 SQLite 灾备仅用于本机档案服务</p>}
         <p role="status">{exportBusy?'正在生成压缩包…':exportStatus}</p>
       </Disclosure>}
-      {message && <p role="status">{message}{!prefsReady && <button onClick={()=>setAttempt(n=>n+1)}>重试读取设置</button>}</p>}
+      {message && <p role="status">{message}</p>}
     </div>}</PaperDialog>
     <PaperDialog className="archive-confirm" title="离开前确认" open={intake.closeGuard.prompt!==undefined}
       onDismiss={()=>intake.closeGuard.answer(false)}>
@@ -426,7 +448,7 @@ function Studio() {
 declare global {
   interface Window {
     chrome?:{webview?:Pick<MessagePort,'addEventListener'|'removeEventListener'>}
-    pywebview?: {api?: {set_caption_tone?: (tone: 'stage' | 'paper' | 'reply') => Promise<boolean>
+    pywebview?: {api?: {set_caption_tone?: (tone: CaptionTone) => Promise<boolean>
       set_dirty?:(dirty:boolean,seq:number)=>Promise<boolean>
       close_prompt_ack:(token:number)=>Promise<boolean>
       close_prompt_result:(token:number,leave:boolean)=>Promise<boolean>

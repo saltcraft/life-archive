@@ -225,7 +225,7 @@ class TabLease:
             return time.monotonic() < max(self.pages.values(), default=self.initial_deadline)
 
     def __call__(self, env, start):
-        from .server import HEADERS, static_asset
+        from .server import HEADERS, render_index_html
         prefix = self.app.prefix
         route = env["PATH_INFO"]
         if env.get("HTTP_HOST") == self.app.host and env["REQUEST_METHOD"] == "GET":
@@ -238,7 +238,7 @@ class TabLease:
                 start("204 No Content", HEADERS)
                 return []
             if route == prefix:
-                mime, page = static_asset("")
+                mime, page = render_index_html(self.app.root)
                 data = page.replace(b"</head>", b'<script defer src="./desktop-tab.js"></script></head>')
             elif route == prefix+"desktop-tab.js":
                 mime, data = "text/javascript", self.script
@@ -283,13 +283,31 @@ def serving(app):
             close()
 
 
+def initial_theme(root):
+    from .preferences import first_theme
+    theme = first_theme(root)
+    if theme != "system":
+        return theme
+    try:
+        import winreg
+        path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+            value, kind = winreg.QueryValueEx(key, "AppsUseLightTheme")
+        if kind == winreg.REG_DWORD and type(value) is int and value == 0:
+            return "dark"
+    except (ImportError, OSError):
+        pass
+    return "light"
+
+
 def native_session(site, scope, profile, icon, record, win):
     from importlib.util import find_spec
     if find_spec("webview") is None:
         return False
     storage = db.local(profile / "webview" if db.DATA / "checks" in profile.parents else db.DATA / "webview_profile" / scope)
     with serving(site) as worker:
-        config = dict(data_dir=str(db.DATA), url="http://" + site.host + site.prefix, scope=scope, storage=str(storage),
+        config = dict(initial_theme=initial_theme(site.root), data_dir=str(db.DATA),
+                      url="http://" + site.host + site.prefix, scope=scope, storage=str(storage),
                       icon=str(icon), record=str(record), launcher_pid=os.getpid(), console_window=bool(win.console()))
         with subprocess.Popen([str(windowed_python()), "-E", "-B", "-X", "utf8", "-m", "studio.backend.native_window"],
                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

@@ -223,7 +223,7 @@ export async function exercise(browser,file,restricted){
       assert.equal(await page.locator('.font-options button').nth(2).getAttribute('aria-pressed'),'true')
       assert.equal(await page.getByRole('checkbox',{name:'短暂折返时续读原段'}).isChecked(),false)
       assert.deepEqual(await page.locator('#portable-seed').evaluate(seed=>JSON.parse(
-        localStorage.getItem('la.portable.1.'+seed.dataset.version+'.'+location.pathname+'.prefs'))),{font:2,resume:false})
+        localStorage.getItem('la.portable.1.'+seed.dataset.version+'.'+location.pathname+'.prefs'))),{font:2,resume:false,theme:'light'})
       await close();await btn('照片').click();await page.locator('[data-album-id=FS02]').waitFor()
     }
     if(restricted){

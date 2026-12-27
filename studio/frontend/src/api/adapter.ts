@@ -12,12 +12,17 @@ export interface Queue {
   candidates:{entry_id:string; quote_id:string; quote_text:string}[]
 }
 export interface Simulation {count:number; entries:Record<string,number>; quotes:Record<string,number>}
-export interface ReadingPrefs {font:number; resume:boolean}
-export const defaultReadingPrefs:ReadingPrefs={font:0,resume:true}
-export function validReadingPrefs(p:ReadingPrefs){
-  return Object.keys(p).length===2 && Number.isInteger(p.font) && p.font>=0 && p.font<=3 &&
-    typeof p.resume==='boolean'
+export type ThemePref='light'|'dark'|'system'
+export interface ReadingPrefs {font:0|1|2|3; resume:boolean; theme:ThemePref}
+export const defaultReadingPrefs:ReadingPrefs={font:0,resume:true,theme:'light'}
+export function validReadingPrefs(value:unknown):value is ReadingPrefs{
+  if(!value || typeof value!=='object' || Array.isArray(value))return false
+  const p=value as ReadingPrefs
+  return Object.keys(p).length===3 && Object.hasOwn(p,'font') && Object.hasOwn(p,'resume') && Object.hasOwn(p,'theme') &&
+    Number.isInteger(p.font) && p.font>=0 && p.font<=3 && typeof p.resume==='boolean' &&
+    (p.theme==='light'||p.theme==='dark'||p.theme==='system')
 }
+export class PrefsReadError extends Error {}
 export type ImportMode = 'single'|'new'|'existing'
 export interface PhotoMetadata {key:string; mode:ImportMode; precision:string; date?:string; title?:string; note?:string; set_id?:string}
 export type ArchiveKind='entry'|'photo'|'photo_set'

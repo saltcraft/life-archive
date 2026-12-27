@@ -19,6 +19,9 @@ TONES = {
     "stage": (0x00EEF3F5, "#f5f3ee"),
     "paper": (0x00EFF4F6, "#f6f4ef"),
     "reply": (0x00EDF0EC, "#ecf0ed"),
+    "stage-dark": (0x00202422, "#222420"),
+    "paper-dark": (0x00222725, "#252722"),
+    "reply-dark": (0x00252B23, "#232b25"),
 }
 GWL_STYLE, GWL_EXSTYLE = -16, -20
 WS_CAPTION, WS_THICKFRAME, WS_MAXIMIZE = 0xC00000, 0x40000, 0x1000000
@@ -66,7 +69,7 @@ def run(config):
     set_attribute = bind(dwm, "DwmSetWindowAttribute", w.LONG, w.HWND, w.DWORD, w.LPVOID, w.DWORD)
     set_app_id = bind(shell, "SetCurrentProcessExplicitAppUserModelID", w.LONG, w.LPCWSTR)
     set_app_id("LifeArchive.Desktop." + config["scope"])
-    current_tone = "stage"
+    current_tone = "stage-dark" if config["initial_theme"] == "dark" else "stage"
     saved = None
 
     def apply_attribute(hwnd, key, value):
@@ -88,11 +91,13 @@ def run(config):
         form = window.native
         hwnd = form.Handle.ToInt64()
         color, background = TONES[tone]
+        dark = tone.endswith("-dark")
+        border = 0x00404742 if dark else 0x00CAD4D8
         applied = True
-        for attribute, value in ((DWMWA_USE_IMMERSIVE_DARK_MODE, 0),
+        for attribute, value in ((DWMWA_USE_IMMERSIVE_DARK_MODE, int(dark)),
                                  (DWMWA_CAPTION_COLOR, color),
                                  (DWMWA_TEXT_COLOR, color),
-                                 (DWMWA_BORDER_COLOR, 0xFFFFFFFE if saved else 0x00CAD4D8)):
+                                 (DWMWA_BORDER_COLOR, 0xFFFFFFFE if saved else border)):
             # Unsupported attributes on older Windows leave the native chrome in place.
             if not apply_attribute(hwnd, attribute, value):
                 applied = False
@@ -279,7 +284,7 @@ def run(config):
     webview.settings["ALLOW_FILE_URLS"] = False
     window = webview.create_window(TITLE, url, js_api=Caption(), width=1280, height=840,
                                    min_size=(860, 620), frameless=False, resizable=True, text_select=True,
-                                   background_color="#f6f4ef")
+                                   background_color=TONES[current_tone][1])
 
     def guard(sender, event):
         target = urlsplit(str(event.get_Uri()))

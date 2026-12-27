@@ -150,13 +150,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(next((self.root/"photos_orig").iterdir()).read_bytes(),raw)
 
     def test_shared_prefs_across_ports_resets_and_invalid_values(self):
-        self.assertEqual(json.loads(invoke(self.app,"prefs")[2]),{"font":0,"resume":True})
-        p={"font":2,"resume":False}
+        self.assertEqual(json.loads(invoke(self.app,"prefs")[2]),{"font":0,"resume":True,"theme":"light"})
+        p={"font":2,"resume":False,"theme":"system"}
         self.assertEqual(self.post("prefs",db.encoded(p))[0],200)
         self.assertEqual(db.prefs_path(db.LIVE),db.LIVE/"prefs.json")
         self.assertEqual(json.loads(db.prefs_path(self.root).read_bytes()),p)
-        for invalid in [{**p,"font":True},{**p,"font":4},{**p,"resume":1},{**p,"diary":"x"}]:
+        for invalid in [True, [], {"font":2,"resume":False}, {"theme":"light","resume":False},
+                        {"theme":"dark","font":1}, *[{**p,"theme":v} for v in (True, [], None, "auto", "Dark")],
+                        {**p,"font":True},{**p,"font":4},{**p,"resume":1},{**p,"diary":"x"}]:
             self.assertEqual(self.post("prefs",db.encoded(invalid))[0],400)
+            self.assertEqual(db.prefs_path(self.root).read_bytes(),db.encoded(p))
         other=server.Application("fixture",self.root);other.host="127.0.0.1:19848"
         self.assertEqual(json.loads(invoke(other,"prefs")[2]),p)
         self.assertEqual(self.post("fixture/reset",db.encoded({"confirm":"reset-fixture"}),other)[0],200)

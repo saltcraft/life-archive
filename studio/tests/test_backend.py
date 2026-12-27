@@ -59,9 +59,9 @@ class FixtureTests(unittest.TestCase):
                       {"stage_motion": None, "book_breath": "obsolete"}):
             raw = db.encoded({**legacy, **extra})
             path.write_bytes(raw)
-            self.assertEqual(preferences.read(self.root), legacy)
+            self.assertEqual(preferences.read(self.root), legacy | {"theme": "light"})
             self.assertEqual(path.read_bytes(), raw)
-        new = {"font": 1, "resume": True}
+        new = {"font": 1, "resume": True, "theme": "dark"}
         preferences.write(self.root, new)
         self.assertEqual(json.loads(path.read_bytes()), new)
         for invalid in ({"font": 2}, {**new, "stage_motion": 0}, {**new, "book_breath": True},

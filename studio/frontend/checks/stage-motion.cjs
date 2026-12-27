@@ -90,7 +90,7 @@ async function run(browser,url){
       assert.equal(await dialog.getByText('封面翻句动效',{exact:true}).count(),0)
       assert.equal(await dialog.getByText('翻句时右侧书本联动轻呼吸',{exact:true}).count(),0)
       assert.equal(await dialog.getByRole('checkbox',{name:'短暂折返时续读原段'}).count(),1)
-      assert.deepEqual(await page.evaluate(async()=>(await fetch('prefs')).json()),{font:0,resume:true})
+      assert.deepEqual(await page.evaluate(async()=>(await fetch('prefs')).json()),{font:0,resume:true,theme:'light'})
       await page.getByRole('button',{name:'关闭设置'}).click();await dialog.waitFor({state:'hidden'})
       await page.mouse.move(50,240)
       // Closing the dialog can briefly uncover the book under the pointer. Let
