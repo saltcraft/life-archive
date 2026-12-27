@@ -409,7 +409,7 @@ $s.Save()
 """
 
 
-def shortcut(directory, scope, icon_dir, *, install=False):
+def shortcut(directory, scope, icon_dir, *, install=False, require_external=False):
     from .app_icon import write_icon
     if not install:
         directory = Path(directory).absolute()
@@ -421,8 +421,11 @@ def shortcut(directory, scope, icon_dir, *, install=False):
     if not install:
         db.local(link)
     icon = write_icon(icon_dir / "LifeArchive.ico")
+    arguments = "-E -B -X utf8 -m studio.backend.desktop_app --scope " + scope
+    if require_external and scope == "personal":
+        arguments += " --require-external"
     env = dict(os.environ, LA_LINK_FILE=str(link), LA_LINK_TARGET=str(windowed_python()),
-               LA_LINK_ARGS="-E -B -X utf8 -m studio.backend.desktop_app --scope " + scope,
+               LA_LINK_ARGS=arguments,
                LA_LINK_CWD=str(db.PROJECT), LA_LINK_ICON=str(icon))
     powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_SCRIPT],
@@ -433,7 +436,8 @@ def shortcut(directory, scope, icon_dir, *, install=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--scope", choices=("personal", "fixture"), default="personal")
-    parser.add_argument("--root", type=Path)
+    # Preserve the former unambiguous --r abbreviation after adding --require-external.
+    parser.add_argument("--root", "--r", type=Path)
     parser.add_argument("--profile-dir", type=Path)
     parser.add_argument("--instance-key")
     parser.add_argument("--no-dialog", action="store_true")
@@ -441,10 +445,13 @@ def main():
     modes.add_argument("--create-shortcut", type=Path)
     modes.add_argument("--install-start-menu", action="store_true")
     parser.add_argument("--with-demo", action="store_true")
+    parser.add_argument("--require-external", action="store_true")
     args = parser.parse_args()
+    if args.require_external and args.scope == "fixture" and not (args.install_start_menu and args.with_demo):
+        parser.error("--require-external requires personal mode")
     win = Windows()
     try:
-        if args.with_demo and not args.install_start_menu:
+        if args.with_demo and not (args.install_start_menu or (args.create_shortcut and args.require_external)):
             raise ValueError("install mode")
         if args.create_shortcut or args.install_start_menu:
             # Shortcut arguments always defer the archive choice to launch.
@@ -457,9 +464,11 @@ def main():
             profile.mkdir(parents=True, exist_ok=True)
             directory = args.create_shortcut or Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs"
             for scope in (("personal", "fixture") if args.with_demo else (args.scope,)):
-                shortcut(directory, scope, profile, install=args.install_start_menu)
+                shortcut(directory, scope, profile, install=args.install_start_menu,
+                         require_external=args.require_external)
         else:
-            db.freeze(workspace.resolve(args.root or args.profile_dir, isolated=args.instance_key is not None))
+            db.freeze(workspace.resolve(args.root or args.profile_dir, isolated=args.instance_key is not None,
+                                        require_external=args.require_external))
             if args.root or args.profile_dir or args.instance_key is not None:
                 if args.scope != "fixture" or (args.instance_key is not None and
                         not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.instance_key)):

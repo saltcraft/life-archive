@@ -204,7 +204,7 @@ class Context:
         inspect_database(root)
 
 
-def resolve(test_path=None, *, isolated=False):
+def resolve(test_path=None, *, isolated=False, require_external=False):
     if test_path is not None:
         path = absolute(test_path)
         if db.DEFAULT_DATA/"checks" in path.parents:
@@ -229,6 +229,9 @@ def resolve(test_path=None, *, isolated=False):
             if overlaps(data, path):
                 raise Refused("配置文件不能与数据目录重叠。")
             return Context(data, "config", obj["personal_archive_id"])
+    if require_external:
+        raise Refused("未找到已绑定的外置档案配置，已阻止回退至程序内置目录。"
+                      "请先用 attach-archive 重新关联或恢复配置文件。未新建空白库。")
     return Context(db.DEFAULT_DATA, "default")
 
 

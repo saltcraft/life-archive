@@ -489,22 +489,40 @@ class DesktopTests(unittest.TestCase):
         [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
         ConvertTo-Json -InputObject @($s.TargetPath,$s.Arguments,$s.WorkingDirectory,$s.IconLocation)
         """
-        for scope, name in (("fixture", "Life Archive Demo"), ("personal", "Life Archive")):
-            args = [str(desktop.windowed_python()), "-E", "-B", "-X", "utf8", "-m", "studio.backend.desktop_app",
-                    "--scope", scope, "--profile-dir", str(self.profile), "--no-dialog", "--create-shortcut", str(folder)]
-            subprocess.run(args, cwd=db.PROJECT, check=True, timeout=15)
+        def check_link(folder, scope, required=False):
+            name = "Life Archive Demo" if scope == "fixture" else "Life Archive"
             link = folder / (name + ".lnk")
+            self.assertTrue(link.is_file())
             info = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
                                           env=dict(os.environ, LA_TEST_LINK=str(link)), encoding="utf-8",
                                           creationflags=subprocess.CREATE_NO_WINDOW, timeout=10)
             target, arguments, workdir, icon = json.loads(info)
             self.assertEqual(Path(target), desktop.windowed_python())
-            self.assertEqual(arguments, "-E -B -X utf8 -m studio.backend.desktop_app --scope " + scope)
+            expected = "-E -B -X utf8 -m studio.backend.desktop_app --scope " + scope
+            self.assertEqual(arguments, expected + (" --require-external" if required else ""))
             self.assertEqual(Path(workdir), db.PROJECT)
             path, index = icon.rsplit(",", 1)
             self.assertEqual((Path(path), int(index)), (self.profile / "LifeArchive.ico", 0))
             self.assertEqual(Path(path).read_bytes(), app_icon.ico_bytes())
             self.assertEqual(config.read_bytes(), b"{")
+
+        args = [str(desktop.windowed_python()), "-E", "-B", "-X", "utf8", "-m", "studio.backend.desktop_app",
+                "--profile-dir", str(self.profile), "--no-dialog"]
+        for scope in ("fixture", "personal"):
+            subprocess.run([*args, "--scope", scope, "--create-shortcut", str(folder)],
+                           cwd=db.PROJECT, check=True, timeout=15)
+            check_link(folder, scope)
+        for options, destination in (
+            (["--create-shortcut", str(self.work / "single")], self.work / "single"),
+            (["--create-shortcut", str(self.work / "pair"), "--with-demo"], self.work / "pair"),
+            (["--install-start-menu", "--with-demo"], self.work / "Microsoft/Windows/Start Menu/Programs"),
+        ):
+            with self.subTest(options=options):
+                subprocess.run([*args, "--require-external", *options], cwd=db.PROJECT, check=True,
+                               env=dict(os.environ, APPDATA=str(self.work)), timeout=15)
+                check_link(destination, "personal", required=True)
+                if "--with-demo" in options:
+                    check_link(destination, "fixture")
 
     @unittest.skipUnless(os.name == "nt", "windowed runtime")
     def test_startup_failure_has_sanitized_local_diagnostic(self):

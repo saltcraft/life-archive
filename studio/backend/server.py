@@ -25,9 +25,13 @@ def startup():
     parser.add_argument("data_dir", nargs="?")
     parser.add_argument("--scope", choices=("fixture", "personal"))
     parser.add_argument("--demo", action="store_true")
-    parser.add_argument("--root", type=Path)
+    # Preserve the former unambiguous --r abbreviation after adding --require-external.
+    parser.add_argument("--root", "--r", type=Path)
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--require-external", action="store_true")
     args = parser.parse_args()
+    if args.require_external and (args.command or args.demo or args.scope == "fixture" or args.root):
+        parser.error("--require-external requires a personal workspace launch without --root")
     if args.command:
         if args.scope or args.demo or args.root or args.no_browser:
             parser.error("archive commands cannot launch a workspace")
@@ -39,7 +43,7 @@ def startup():
         parser.error("unexpected path")
     if args.root and args.scope != "fixture":
         parser.error("--root requires --scope fixture")
-    db.freeze(workspace.resolve(args.root))
+    db.freeze(workspace.resolve(args.root, require_external=args.require_external))
     if args.scope is None:
         args.scope = "personal"
     return args

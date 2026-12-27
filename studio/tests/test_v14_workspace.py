@@ -99,6 +99,40 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "linked storage"):
                 check(*states)
 
+    def test_require_external_missing(self):
+        for mode in ("open", "desktop-personal"):
+            if mode == "desktop-personal" and os.name != "nt":
+                continue
+            with self.subTest(mode=mode):
+                result = self.call(mode, "--require-external", ok=False)
+                self.assertFalse((self.base / "internal" / "personal").exists())
+                self.assertFalse(self.config.exists())
+                self.assertIn("未找到已绑定的外置档案配置，已阻止回退至程序内置目录。"
+                              "请先用 attach-archive 重新关联或恢复配置文件。未新建空白库。", result.stderr)
+
+    def test_require_external_bound(self):
+        self.init()
+        for mode in ("open", "desktop-personal"):
+            if mode == "desktop-personal" and os.name != "nt":
+                continue
+            with self.subTest(mode=mode):
+                self.assertIn(str(self.data), self.call(mode, "--require-external").stdout)
+        self.config.write_bytes(b"{")
+        self.assertIn("配置损坏", self.call("open", "--require-external", ok=False).stderr)
+        env = self.env | {DATA: str(self.data)}
+        self.assertIn(str(self.data), self.call("open", "--require-external", env=env).stdout)
+
+    def test_require_external_conflicts(self):
+        for args in (("--demo",), ("--scope", "fixture"), ("show-config",), ("--root", self.base)):
+            with self.subTest(args=args):
+                result = self.cli("--require-external", *args, ok=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("error: --require-external", result.stderr)
+        result = self.call("--scope", "fixture", "--require-external", "--no-dialog",
+                           module="studio.backend.desktop_app", ok=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("error: --require-external", result.stderr)
+
     def test_default_first_launch(self):
         from studio.backend import server, workspace
         db.context()
@@ -597,6 +631,10 @@ def probe(mode):
     from studio.backend import desktop_app as desktop, server
     # The backend CI job has no built assets. Exercise startup through the listener.
     server.static_asset = lambda route: ("text/html", b"")
+    if "--require-external" in sys.argv:
+        # A regression must only create a disposable default archive.
+        db.DEFAULT_DATA = base / "internal"
+        db.DEFAULT_PERSONAL = db.DEFAULT_DATA / "personal"
     # Fail closed even against a baseline that ignores the new config.
     original = db.local
     def guard(path):
@@ -661,12 +699,15 @@ def probe(mode):
     def recover(*args):
         (base/("cleaned-"+str(os.getpid()))).touch()
     server.archive_trash.recover = recover
+    extra_args = sys.argv[2:]
     if mode.startswith("desktop"):
         desktop.native_session = native
         desktop.focus_existing = lambda *args: print("focused") or True
         sys.argv = ["desktop", "--no-dialog", "--scope", "personal" if mode=="desktop-personal" else "fixture"]
+        sys.argv.extend(extra_args)
         sys.exit(desktop.main())
     sys.argv = ["server", "--scope", "personal" if mode=="open" else "fixture", "--no-browser"]
+    sys.argv.extend(extra_args)
     if mode in ("checks","isolated","second"):
         checks = db.DEFAULT_DATA/"checks" if mode == "checks" else Path(os.environ[DATA])/"checks"
         path = checks/mode
