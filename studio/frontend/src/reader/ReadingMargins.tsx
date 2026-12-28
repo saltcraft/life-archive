@@ -5,12 +5,12 @@ import type {DiscoveryItem} from '../entrances/types'
 
 type Pane = RefObject<HTMLElement|null>
 
-export function ReadingMargins({pane,entry,items,active,reduced,onReply}:{
-  pane:Pane; entry:Entry; items:DiscoveryItem[]; active:boolean; reduced:boolean; onReply?:()=>void
+export function ReadingMargins({pane,entry,items,shown,interactive,allowQuiet,reduced,onReply}:{
+  pane:Pane; entry:Entry; items:DiscoveryItem[]; shown:boolean; interactive:boolean; allowQuiet:boolean; reduced:boolean; onReply?:()=>void
 }) {
   useLayoutEffect(()=>{
     const el=pane.current
-    if(!el || !active) return
+    if(!el || !allowQuiet) return
     const events=new AbortController(), options={signal:events.signal,passive:true}
     let timer:number, resting=false, center:HTMLElement|undefined
     const arm=()=>{clearTimeout(timer);timer=window.setTimeout(rest,7000)}
@@ -49,7 +49,7 @@ export function ReadingMargins({pane,entry,items,active,reduced,onReply}:{
     return ()=>{
       events.abort();clearTimeout(timer);center?.removeAttribute('data-center');el.removeAttribute('data-quiet')
     }
-  },[entry,active,pane])
+  },[entry,allowQuiet,pane])
   const marks=useMemo(()=>{
     const quoted=new Set(items.flatMap(i=>i.kind==='quote' && i.entryId===entry.entry_id?[i.paraId]:[]))
     return trimTrailingBlankParagraphs(entry.paragraphs).flatMap((p,i)=>{
@@ -64,21 +64,21 @@ export function ReadingMargins({pane,entry,items,active,reduced,onReply}:{
   const [positions,setPositions]=useState<number[]>([])
   useLayoutEffect(()=>{
     const el=pane.current, sheet=el?.querySelector<HTMLElement>('.reading-sheet')
-    if(!el || !sheet || !active) return
+    if(!el || !sheet || !shown) return
     function measure(){
       const box=sheet!.getBoundingClientRect()
       setPositions(marks.map(m=>{
-        const p=document.getElementById(m.id)
+        const p=el!.querySelector<HTMLElement>('#'+CSS.escape(m.id))
         return p?Math.max(0,Math.min(100,(p.getBoundingClientRect().top-box.top)/Math.max(1,box.height)*100)):0
       }))
     }
     const observer=new ResizeObserver(measure)
     observer.observe(sheet);observer.observe(el);measure()
     return ()=>observer.disconnect()
-  },[active,marks,pane])
-  if(!active) return null
+  },[shown,marks,pane])
+  if(!shown) return null
   return <>
-    <nav className="mini-spine" aria-label="原段书脊刻度">
+    <nav inert={!interactive} className="mini-spine" aria-label="原段书脊刻度">
       <i className="spine-line" aria-hidden="true"/>
       {positions.length===marks.length && marks.map((m,i)=>{
         const point=positions[i], from=i?(positions[i-1]+point)/2:0
@@ -87,7 +87,7 @@ export function ReadingMargins({pane,entry,items,active,reduced,onReply}:{
         return <button type="button" key={m.id} data-kind={m.kind} data-target={m.id} tabIndex={m.kind==='原段'?-1:0}
         aria-label={m.kind+' · 第 '+m.seq+' 段 · '+m.label} style={{top:from+'%',height:(to-from)+'%','--mark':dot} as CSSProperties}
         onClick={()=>{
-          const el=pane.current, p=document.getElementById(m.id)
+          const el=pane.current, p=el?.querySelector<HTMLElement>('#'+CSS.escape(m.id))
           if(el && p) el.scrollTo({top:el.scrollTop+p.getBoundingClientRect().top-el.getBoundingClientRect().top-64,
             behavior:reduced?'instant':'smooth'})
         }}><i className="spine-dot" aria-hidden="true"/><span aria-hidden="true" className="spine-label">{m.label}</span></button>})}

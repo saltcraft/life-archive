@@ -1,38 +1,84 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import type {Radius} from './nearby'
 import {newId} from './newId'
 
 export type Desk = 'lookup' | 'albums' | 'curate'
-export type Page = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Desk; initialSection?:'收日记'|'按篇整理'; importOnOpen?:boolean} | {kind:'photo'; photo:string; setId?:string|null; via?:'stage'|'albums'} | {kind:'entry'; entry: string; via?:string; para?:string} | {kind:'reply'; entry?: string; reply: string}
-function nativeState(){try{return history.state}catch{return null}}
-const readPage = (): Page => nativeState()?.laPage ?? {kind:'stage'}
+type Route = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Desk; initialSection?:'收日记'|'按篇整理'; importOnOpen?:boolean} | {kind:'photo'; photo:string; setId?:string|null; via?:'stage'|'albums'} | {kind:'entry'; entry: string; via?:string; para?:string} | {kind:'reply'; entry?: string; reply: string}
+
+export type Page=Route & {visitId?:string;parentVisitId?:string}
+export type Exploration={radius:Radius;scroll:number;focus?:string}
+type Visit={page:Page;mark?:ReadingMark;paper?:Exploration;replyTrigger?:string}
+type Arrival={visit:Visit;returning:boolean;focus?:string}
+
+export function readingTarget(returning:boolean,resume:boolean,mark?:ReadingMark,para?:string):ReadingMark|undefined{
+  if(returning)return resume?mark:undefined
+  return para?{para,offset:0,scroll:0}:undefined
+}
+
+// Only the stack owns reading state. Native history stores addresses, never
+// cache contents. A new document or fixture generation starts at the cover.
 export function usePage(root:RefObject<HTMLElement|null>) {
-  const [page, setPage] = useState<Page>(readPage)
-  const epoch=useRef<string|undefined>(nativeState()?.laEpoch)
-  const stack=useRef<Page[]>([page])
-  const cursor=useRef(0), memoryOnly=useRef(false)
-  function writeNative(method:'pushState'|'replaceState',next:Page){
+  const [arrival,arrive]=useState<Arrival>(()=>({visit:{page:{kind:'stage'}},returning:false}))
+  const {visit}=arrival, page=visit.page
+  const [initialEpoch]=useState(newId)
+  const epoch=useRef(initialEpoch)
+  const stack=useRef<(Visit|undefined)[]>([visit])
+  const cursor=useRef(0),memoryOnly=useRef(false),keyboardHistory=useRef(false)
+  const current=()=>stack.current[cursor.current]!
+  function writeNative(method:'pushState'|'replaceState'){
     if(memoryOnly.current)return
-    try{history[method]({laPage:next,laEpoch:epoch.current,laPosition:cursor.current},'')}
+    const route=current().page
+    const laPage=route.kind==='entry'?{kind:route.kind,entry:route.entry,via:route.via,visitId:route.visitId}:route
+    try{history[method]({laPage,laEpoch:epoch.current,laPosition:cursor.current},'')}
     catch{memoryOnly.current=true}
   }
-  function stepMemory(delta:number){
-    const pos=cursor.current+delta
-    if(pos<0 || pos>=stack.current.length)return
-    cursor.current=pos;setPage(available(stack.current[pos]))
+  function setPaper(paper?:Exploration){
+    current().paper=paper
+    arrive(last=>({...last,focus:undefined}))
   }
-  const keyboardHistory=useRef(false)
-  const hidden=useRef(new Set<string>())
+  function closePaper(){
+    if(!current().paper)return false
+    setPaper()
+    return true
+  }
+  function restoreVisit(pos:number){
+    const previous=current(), next=stack.current[pos]!
+    const focus=previous.page.kind==='reply' && previous.page.parentVisitId===next.page.visitId
+      ?previous.replyTrigger:undefined
+    cursor.current=pos
+    arrive({visit:next,returning:true,focus})
+  }
+  function validPosition(pos:number,direction:number){
+    while(pos>=0 && pos<stack.current.length && !stack.current[pos])pos+=direction
+    return pos>=0 && pos<stack.current.length?pos:cursor.current
+  }
+  function step(delta:number){
+    if(delta<0 && closePaper())return
+    const pos=validPosition(cursor.current+delta,delta)
+    if(pos===cursor.current)return
+    if(!memoryOnly.current){
+      try{history.go(pos-cursor.current);return}catch{memoryOnly.current=true}
+    }
+    restoreVisit(pos)
+  }
   function markVisibility(kind:string,id:string,visible:boolean){
-    const key=kind+'/'+id
-    if(visible)hidden.current.delete(key);else hidden.current.add(key)
-  }
-  function available(next:Page):Page{
-    const absent=hidden.current
-    if((next.kind==='entry'||next.kind==='reply') && next.entry && absent.has('entry/'+next.entry))return {kind:'stage'}
-    if(next.kind==='photo' && absent.has('photo/'+next.photo))return {kind:'stage'}
-    if(next.kind==='stage' && next.photoAnchor && absent.has('photo/'+next.photoAnchor))return {kind:'stage'}
-    if((next.kind==='photo'||next.kind==='stage') && next.setId && absent.has('photo_set/'+next.setId))return {...next,setId:null}
-    return next
+    if(visible)return
+    // Leave a hole at the native index. Restoring the material later cannot
+    // resurrect a deleted visit or its parent/child focus relationships.
+    for(const [i,node] of stack.current.entries()){
+      if(!node)continue
+      const p=node.page
+      if((kind==='entry' && (p.kind==='entry'||p.kind==='reply') && p.entry===id) ||
+        (kind==='photo' && p.kind==='photo' && p.photo===id)){
+        stack.current[i]=undefined
+      }else if(kind==='entry' && node.paper?.focus===id){
+        node.paper.focus=undefined
+      }else if(p.kind==='photo'||p.kind==='stage'){
+        if(kind==='photo_set' && p.setId===id)node.page={...p,setId:null}
+        if(kind==='photo' && p.kind==='stage' && p.photoAnchor===id)node.page={kind:'stage'}
+      }
+    }
+    if(!current())replace({kind:'stage'})
   }
   useLayoutEffect(() => {
     const el=root.current
@@ -55,40 +101,65 @@ export function usePage(root:RefObject<HTMLElement|null>) {
         mode('keyboard')
         keyboardHistory.current=!!delta
       }
-      if(memoryOnly.current && delta){e.preventDefault();stepMemory(delta)}
+      if(delta && (memoryOnly.current || (delta<0?cursor.current>0:cursor.current+1<stack.current.length))){
+        e.preventDefault();step(delta)
+      }
     },{...capture,passive:false})
-    writeNative('replaceState',page)
+    // Some hosts expose side buttons as mouse events, others only traverse history.
+    window.addEventListener('mouseup',e=>{
+      if((e.button===3 && (memoryOnly.current || current().paper)) || (e.button===4 && memoryOnly.current)){
+        e.preventDefault();step(e.button===3?-1:1)
+      }
+    },{...capture,passive:false})
+    writeNative('replaceState')
+    let prior:ScrollRestoration|undefined
+    try{prior=history.scrollRestoration;history.scrollRestoration='manual'}catch{/* Restricted host. */}
     const pop = () => {
       mode(keyboardHistory.current?'keyboard':'pointer');keyboardHistory.current=false
-      if(memoryOnly.current)return
-      const saved=nativeState()
-      const next=available(saved?.laEpoch===epoch.current?readPage():{kind:'stage'})
-      cursor.current=Math.min(stack.current.length,Math.max(0,saved?.laPosition??0))
-      stack.current[cursor.current]=next
-      writeNative('replaceState',next)
-      setPage(next)
+      if(memoryOnly.current){closePaper();return}
+      const saved=history.state
+      if(saved?.laEpoch!==epoch.current){
+        // Old document/reset era. Never replay its material IDs.
+        reset();return
+      }
+      const pos=saved.laPosition
+      if(!Number.isInteger(pos) || pos<0 || pos>=stack.current.length || pos===cursor.current)return
+      const direction=Math.sign(pos-cursor.current)
+      // Opening the paper never pushes a history item. Undo only this native
+      // traversal, keeping the active visit mounted and its forward branch intact.
+      if(direction<0 && closePaper()){history.go(cursor.current-pos);return}
+      const target=validPosition(pos,direction)
+      if(target!==pos){history.go(target-pos);return}
+      restoreVisit(pos)
     }
     window.addEventListener('popstate',pop,{signal:events.signal})
-    return ()=>events.abort()
+    return ()=>{events.abort();if(prior)try{history.scrollRestoration=prior}catch{/* Restricted host. */}}
   },[root])
   const back=useCallback(()=>{
     keyboardHistory.current=root.current?.dataset.input==='keyboard'
-    if(memoryOnly.current)stepMemory(-1)
-    else try{history.back()}catch{memoryOnly.current=true;stepMemory(-1)}
+    step(-1)
   },[root])
-  function open(requested:Page) {
-    const next=available(requested)
-    stack.current.splice(cursor.current+1,Infinity,next);cursor.current++
-    writeNative('pushState',next)
-    setPage(next)
+  function open(route:Route,replyTrigger?:string){
+    const page:Page={...route}
+    if(page.kind==='entry'||page.kind==='reply'||page.kind==='photo')page.visitId=newId()
+    if(page.kind==='reply' && page.entry)page.parentVisitId=current().page.visitId
+    const next={page,replyTrigger}
+    stack.current.splice(cursor.current+1,Infinity,next)
+    cursor.current++
+    writeNative('pushState')
+    arrive({visit:next,returning:false})
   }
-  function replace(next:Page) {
+  function replace(page:Page){
+    const next={page}
     stack.current[cursor.current]=next
-    writeNative('replaceState',next)
-    setPage(next)
+    writeNative('replaceState')
+    arrive({visit:next,returning:false})
   }
-  function reset(){hidden.current.clear();epoch.current=newId();stack.current=[];cursor.current=0;replace({kind:'stage'})}
-  return {page, open, replace, reset, back, markVisibility}
+  function reset(){epoch.current=newId();stack.current=[];cursor.current=0;replace({kind:'stage'})}
+  function forgetMarks(){for(const node of stack.current)if(node)node.mark=undefined}
+  const parent=page.kind==='reply'?stack.current[cursor.current-1]:undefined
+  return {page,open,replace,reset,back,markVisibility,forgetMarks,visit,parent,setPaper,
+    returning:arrival.returning,returnFocus:arrival.focus}
 }
 
 export interface ReadingMark { para: string; offset: number; scroll: number }

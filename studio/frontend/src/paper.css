@@ -122,3 +122,61 @@ input[type=checkbox] {accent-color:var(--green)}
 .bin-bulk {padding:10px 0}.picked-quotes {display:block;max-height:45vh;overflow:auto}
 .collected-list {position:relative}.collected-list .work-row {white-space:pre-wrap}
 .quote-line mark {cursor:pointer}
+
+.read-end:has(.nearby-open) {flex-wrap:wrap;gap:12px 18px}
+.nearby-open {color:var(--secondary);padding:5px 0}
+.nearby-open:hover,.nearby-paper footer button:hover {color:var(--green);text-decoration:underline;text-underline-offset:4px}
+.nearby-paper {
+  --card-height:min(74dvh,620px);
+  margin:auto;width:min(35rem,92vw);max-width:none;max-height:var(--card-height);
+  padding:0;overflow:hidden;overscroll-behavior:contain;
+  background:var(--paper);border:1px solid var(--rule);border-radius:10px;
+  box-shadow:0 14px 70px var(--cast);
+}
+.nearby-paper>div {
+  display:flex;flex-direction:column;max-height:calc(var(--card-height) - 2px);
+  padding:0 clamp(16px,4vw,32px);
+}
+.nearby-heading {display:flex;flex:none;align-items:center;gap:16px;padding:24px 0 14px}
+.nearby-heading>div:first-child {min-width:0;margin-right:auto;overflow-wrap:anywhere}
+.nearby-heading h2 {font:23px/1.35 "STZhongsong","Songti SC",SimSun,serif;letter-spacing:.08em;margin:3px 0 0}
+.nearby-anchor,.nearby-date {color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.nearby-range {flex:none;grid-template-columns:1fr 1fr;margin:0;font-size:13px;font-variant-numeric:tabular-nums}
+.nearby-range button {padding:6px 12px;white-space:nowrap}
+.nearby-close {flex:none;width:32px;height:36px;color:var(--muted);font-size:21px}
+.nearby-close:hover {color:var(--ink)}
+.nearby-list {
+  min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  scrollbar-color:var(--outline) transparent;
+}
+.nearby-list>p,.nearby-list>button {margin:20px 0;color:var(--secondary)}
+.nearby-list section {display:grid;grid-template-columns:fit-content(40%) minmax(0,1fr);column-gap:22px}
+.nearby-list h3 {grid-column:1/-1;font-size:12px;font-weight:400;color:var(--muted);margin:14px 0 4px}
+.nearby-row {
+  grid-column:1/-1;display:grid;grid-template-columns:subgrid;align-items:center;
+  width:100%;text-align:left;padding:13px 0;overflow-wrap:anywhere;
+}
+.nearby-row+.nearby-row {border-top:1px solid color-mix(in srgb,var(--rule) 60%,transparent)}
+.nearby-when {display:flex;align-items:baseline;gap:12px}
+.nearby-distance {min-width:3.6em;font-size:13px;color:var(--secondary);font-variant-numeric:tabular-nums}
+.nearby-title {font:17px/1.55 "Songti SC",SimSun,serif;color:var(--ink);white-space:pre-wrap}
+.nearby-title.untitled {color:var(--muted)}
+.nearby-row:is(:hover,:focus-visible) .nearby-title {color:var(--green)}
+.studio[data-input=keyboard] .nearby-list button:focus-visible {outline-offset:-2px}
+.nearby-empty {padding:16px 0 24px;color:var(--secondary);line-height:1.8}
+.nearby-paper footer {flex:none;text-align:right;font-size:13px;color:var(--muted);border-top:1px solid var(--rule);padding:10px 0 14px}
+.nearby-paper footer button {padding:5px 0}
+@media(max-width:520px) {
+  .nearby-heading {gap:8px}
+  .nearby-heading h2 {font-size:20px}
+  .nearby-range {font-size:12px;gap:2px}
+  .nearby-range button {padding:7px 8px}
+  .nearby-list section {column-gap:14px}
+  .nearby-when {flex-direction:column;gap:2px}
+  .nearby-row {padding:11px 0}
+  .nearby-title {font-size:16px}
+}
+@media(max-width:360px) {
+  .nearby-heading {flex-wrap:wrap}
+  .nearby-range {order:1;width:100%}
+}

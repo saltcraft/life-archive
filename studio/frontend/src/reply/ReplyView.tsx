@@ -43,11 +43,11 @@ export function ReplyView({ api, id, back,resume,remember, backLabel='返回正�
   return <motion.main onKeyDown={e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key))moved.current=true}}
     onWheel={()=>{moved.current=true}} onTouchMove={()=>{moved.current=true}}
     onScroll={()=>{if(present && reply && root.current)remember(capture(root.current))}} inert={!present} aria-hidden={!present} initial={reduced?false:{opacity:0,y:10}} animate={{opacity:1,y:0}}
-    exit={{opacity:0,y:reduced?0:10,transition:reduced?{duration:0}:exitPaper}} transition={reduced?{duration:0}:enterPaper} ref={root} className="reply-pane" id="reply" tabIndex={-1}><article className="reading-sheet">
+    exit={{opacity:0,y:reduced?0:10,transition:reduced?{duration:0}:exitPaper}} transition={reduced?{duration:0}:enterPaper} ref={root} className="reply-pane" id={present?'reply':undefined} tabIndex={-1}><article className="reading-sheet">
     <div className="entry-date">历史回应 <i>／</i> {id}</div><h1>{reply?.title_raw || '当时的 AI 回应'}</h1>
     {error ? <button onClick={() => {setError(false);setAttempt(n=>n+1)}}>读取失败，重试</button> :
      !reply ? <DelayedStatus>正在打开…</DelayedStatus> : <div className="prose">{reply.blocks.map((b,i) => {
-       const anchor={id:'reply-block-'+i,'data-para':true}
+       const anchor={id:present?'reply-block-'+i:undefined,'data-para':true}
        switch (b.type) {
          case 'heading': return b.level===3?<h3 key={i} {...anchor}>{content(b)}</h3>:<h2 key={i} {...anchor}>{content(b)}</h2>
          case 'quote': return <blockquote className="reply-quote" key={i} {...anchor}>{content(b)}</blockquote>

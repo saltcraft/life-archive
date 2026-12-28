@@ -10,7 +10,7 @@ import { openCover, turnPaper, useReducedMotionPreference } from './entrances/st
 import type { DiscoveryItem } from './entrances/types'
 import { Reader, fonts } from './reader/Reader'
 import { ReplyView } from './reply/ReplyView'
-import { restore, usePage, type ReadingMark } from './core/navigation'
+import { readingTarget, usePage } from './core/navigation'
 import type { Session } from './types/archive'
 import {ArchiveRevision,Lookup,PhotoView,RouteLayer,useResource} from './workspace'
 import {PhotoGallery,type GalleryPlace} from './PhotoGallery'
@@ -93,7 +93,7 @@ function RestingCover({count,read,collect,photos,pick}:{count:number;read:()=>vo
 function Studio() {
   const intake=useIntake()
   const studio = useRef<HTMLDivElement>(null)
-  const {page, open, replace, reset, back, markVisibility} = usePage(studio)
+  const {page, open, replace, reset, back, markVisibility, forgetMarks, visit, parent, setPaper, returning, returnFocus} = usePage(studio)
   const captionTone = page.kind==='stage' ? 'stage' : page.kind==='reply' ? 'reply' : 'paper'
   useEffect(()=>{
     const shortcut = (event: KeyboardEvent) => {
@@ -162,15 +162,13 @@ function Studio() {
   const clearNotice=useCallback(()=>setNotice(undefined),[])
   const wantedClue=useRef<string|undefined>(undefined)
   const [busy,setBusy] = useState(false), [attempt, setAttempt] = useState(0)
-  const [retainedEntry, setRetainedEntry] = useState<string | null>(null)
+  const [retainedEntry, setRetainedEntry] = useState<typeof visit | null>(null)
   const [query,setQuery]=useState(''),[month,setMonth]=useState(''),[quick,setQuick]=useState(false)
   const [settingsReady,setSettingsReady]=useState(false)
   const [settingsOpen,setSettingsOpen]=useState(false),[paletteReady,setPaletteReady]=useState(false)
   const settings = useRef<HTMLDialogElement>(null)
   const [poolReady,setPoolReady]=useState(false)
-  const focus = useRef({stage:'stage-clue', reply:'reply-spine'})
-  const entryMarks=useRef(new Map<string,ReadingMark>())
-  const replyMarks=useRef(new Map<string,{entry?:string;mark:ReadingMark}>())
+  const focus = useRef({stage:'stage-clue'})
   const prev = useRef(page.kind),coverTurn=useRef(false)
   const reduced = useReducedMotionPreference()
   useLayoutEffect(()=>{
@@ -226,7 +224,7 @@ function Studio() {
   function changePrefs(change:Partial<ReadingPrefs>){
     if(!prefsReady||prefsWarning)return
     const next={...desiredPrefs.current,...change}
-    if(change.resume===false){entryMarks.current.clear();replyMarks.current.clear()}
+    if(change.resume===false)forgetMarks()
     desiredPrefs.current=next;setPrefs(next);setMessage('')
     prefWrites.current=prefWrites.current.then(async()=>{
       try{savedPrefs.current=await api.savePrefs(next);if(api.storageStatus?.().writeFailed)notify('阅读偏好已在本页生效')}
@@ -260,15 +258,9 @@ function Studio() {
     if (!root) return
     if (page.kind === 'entry') {
       coverTurn.current=!page.via
-      setRetainedEntry(page.entry)
+      setRetainedEntry(visit)
       const pane = document.getElementById('reader')
-      if (previous === 'reply' && pane) {
-        const mark=resume?entryMarks.current.get(page.entry):undefined
-        if(mark)restore(pane,mark);else pane.scrollTop=0
-        document.getElementById(focus.current.reply)?.focus({preventScroll:true})
-      } else if (page.para && pane && pane.contains(document.getElementById(page.para))) {
-        restore(pane,{para:page.para,offset:0,scroll:0})
-      } else if (previous === 'stage' && !page.via) {
+      if (previous === 'stage' && !page.via) {
         pane?.focus({preventScroll:true})
         if (!reduced) return turnPaper(root,'enter',() => {})
       }
@@ -300,7 +292,8 @@ function Studio() {
     setMessage(''); open({kind:'entry',entry:id})
   }
   const backstage = page.kind!=='stage'
-  const readerId = page.kind==='stage' ? (coverTurn.current?retainedEntry:null) : page.kind==='entry'||page.kind==='reply'?page.entry:null
+  const reading=page.kind==='stage' && coverTurn.current?retainedEntry:page.kind==='reply'?parent:visit
+  const article=reading?.page.kind==='entry'?reading.page:undefined
   function go(kind:Destination){setQuick(false);if(page.kind!==kind)open({kind})}
   const needsGuide=session?.scope==='personal' && poolReady && !items.some(item=>item.kind==='quote')
   const count=useResource(()=>needsGuide?api.entryCount():Promise.resolve(undefined),[needsGuide,attempt])
@@ -334,8 +327,6 @@ function Studio() {
     markVisibility(op.item.kind,op.item.id,op.action==='restore')
     if(op.item.kind==='entry' && op.action!=='restore'){
       intake.dropResponse(op.item.id)
-      entryMarks.current.delete(op.item.id)
-      for(const [id,record] of replyMarks.current)if(record.entry===op.item.id)replyMarks.current.delete(id)
     }
     refreshPool()
   }
@@ -345,7 +336,7 @@ function Studio() {
     try{
       await api.resetFixture()
       intake.clear()
-      entryMarks.current.clear();replyMarks.current.clear();setRetainedEntry(null);setQuery('');setMonth('')
+      setRetainedEntry(null);setQuery('');setMonth('')
       setStageEdition(n=>n+1)
       firstDraw.current=true
       wantedClue.current=undefined
@@ -395,11 +386,17 @@ function Studio() {
     {page.kind==='curate' && session?.writable && <RouteLayer key="curate"><Curation intake={intake} font={font} initialSection={page.initialSection} api={api} items={items} changed={refreshPool} notify={notify}/></RouteLayer>}</AnimatePresence>
     <PaperDialog open={quick} className="command-panel" title="快速查阅" onDismiss={()=>setQuick(false)} onClosed={()=>setPaletteReady(false)}>
       {paletteReady && <Palette go={go} read={readFrom}/>}<button onClick={()=>setQuick(false)}>关闭</button></PaperDialog>
-    <AnimatePresence>{readerId && <Reader gentle={!!entryVia} items={items} reduced={reduced} key={readerId} returnLabel={innerReturn} api={api} id={readerId} font={font} covered={page.kind==='reply'} departing={!backstage} resume={page.kind==='entry' && page.para?{para:page.para,offset:0,scroll:0}:resume?entryMarks.current.get(readerId):undefined}
+    <AnimatePresence>{reading && article && <Reader gentle={!!article.via} items={items} reduced={reduced}
+      key={article.visitId} returnLabel={innerReturn} api={api} id={article.entry} font={font}
+      covered={page.kind==='reply'} departing={!backstage}
+      target={readingTarget(returning,resume,reading.mark,article.para)} returnFocus={returnFocus}
+      paper={reading.paper} setPaper={setPaper} read={readFrom} lookup={()=>go('lookup')}
       quoting={session?.writable===true?{changed:refreshAfterQuote,notify}:undefined}
-      remember={mark => {if(resume && page.kind==='entry')entryMarks.current.set(page.entry,mark)}}
-      onReply={(id,from) => {focus.current.reply=from; open({kind:'reply',entry:readerId,reply:id})}} back={leaveArticle}/>}</AnimatePresence>
-    <AnimatePresence>{page.kind==='reply' && <ReplyView key={page.reply} resume={resume?replyMarks.current.get(page.reply)?.mark:undefined} remember={mark=>{if(resume)replyMarks.current.set(page.reply,{entry:page.entry,mark})}} id={page.reply} api={api} back={back} backLabel={page.entry?'返回正文':'返回查阅'}/>}</AnimatePresence>
+      remember={mark=>{if(resume)reading.mark=mark}}
+      onReply={(reply,from)=>open({kind:'reply',entry:article.entry,reply},from)} back={leaveArticle}/>}</AnimatePresence>
+    <AnimatePresence>{page.kind==='reply' && <ReplyView key={page.visitId} resume={readingTarget(returning,resume,visit.mark)}
+      remember={mark=>{if(resume)visit.mark=mark}} id={page.reply} api={api} back={back}
+      backLabel={page.entry?'返回正文':'返回查阅'}/>}</AnimatePresence>
     {session?.scope==='fixture' && <div className={'fixture-label'+(import.meta.env.VITE_PORTABLE_DEMO==='1'?' is-portable':'')}>{import.meta.env.VITE_PORTABLE_DEMO==='1'?'虚构演示 · 仅存本地浏览器':'虚构测试资料'}</div>}
     {prefsWarning && !settingsOpen && page.kind==='stage' && <p className="notice" role="alert">{prefsWarning}</p>}
     {message && items.length>0 && !settings.current?.open && <p className="notice" role="status">{message}</p>}
