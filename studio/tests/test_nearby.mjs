@@ -47,3 +47,44 @@ for(const input of [entries,entries.toReversed()]){
   assert.deepEqual(ids(nearbyEntries(anchor,input)),[['exact','Z']])
 }
 console.log('B2-02a/03/04/05 calendar, deterministic order, precision and bounds PASS')
+
+const {nearbyMaterials,parseMaterialDate}=await import('../frontend/src/core/nearby.ts')
+const photo=(photo_id,taken_date_raw,date_precision='exact')=>({
+  photo_id,taken_date_raw,date_precision,set_ids:['FS02','FS01'],date_hint:'2026-08'
+})
+for(const e of [...invalid,row('X',null),row('X','2026-09-23','invalid')]){
+  const p=photo('P',e.entry_date,e.date_precision)
+  assert.equal(parseMaterialDate(p),undefined)
+  assert.deepEqual(nearbyMaterials(p,entries,[p]),{groups:[],supplement:[]})
+}
+const pm=photo('PM','2026-09','month'),py=photo('PY','2026','year')
+const photos=[photo('D','2026-09-22'),photo('A','2026-09-23'),pm,py,photo('P','2026-09-25'),
+  photo('X','2026-10','month'),photo('U',null,'unknown'),pm]
+const key=r=>'photo' in r?'p:'+r.photo.photo_id:'e:'+r.entry.entry_id
+for(const ps of [photos,photos.toReversed()]){
+  const fromEntry=nearbyMaterials(anchor,[anchor,month,year],ps)
+  assert.deepEqual(fromEntry.groups[0].rows.map(r=>[key(r),r.deltaDays]),[['p:D',-1],['p:A',0],['p:P',2]])
+  const fromPhoto=nearbyMaterials(photos[1],[anchor,month,year],ps)
+  assert.deepEqual(fromPhoto.groups[0].rows.map(key),['p:D','e:A','p:P'])
+  for(const result of [fromEntry,fromPhoto]){
+    assert.deepEqual(result.supplement.map(key),['e:M','p:PM'])
+    assert.ok(result.supplement.every(r=>!('deltaDays' in r)))
+  }
+  for(const center of [pm,py]){
+    const result=nearbyMaterials(center,[anchor,month,year],ps)
+    assert.deepEqual(result.supplement,[])
+    assert.deepEqual(result.groups.map(g=>g.rows.map(key)),center===pm?
+      [['p:D','e:A','p:A','p:P'],['e:M']]:[['p:D','e:A','p:A','p:P'],['e:M','p:PM','p:X'],['e:Y']])
+  }
+}
+for(const radius of [7,30]){
+  const result=nearbyMaterials(row('J','2026-07-29'),[row('M','2026-08','month')],
+    [photo('Aug','2026-08','month'),photo('Jul','2026-07','month'),py],radius)
+  assert.deepEqual(result.groups,[])
+  assert.deepEqual(result.supplement.map(key),['p:Jul'])
+  for(const [delta,date] of dates){
+    const groups=nearbyMaterials(photo('Z','2026-09-23'),[],[photo('P',date)],radius).groups
+    assert.deepEqual(groups.flatMap(g=>g.rows.map(r=>r.deltaDays)),Math.abs(delta)<=radius?[delta]:[])
+  }
+}
+console.log('B3 mixed calendar, independent dates, typed identities and month supplement PASS')

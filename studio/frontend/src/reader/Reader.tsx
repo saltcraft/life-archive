@@ -6,7 +6,7 @@ import { capture, restore, type Exploration, type ReadingMark } from '../core/na
 
 import {PaperDialog} from '../PaperDialog'
 import {parseEntryDate} from '../core/nearby'
-import {NearbyPaper,invitations} from './NearbyPaper'
+import {NearbyPaper,invitations,type OpenPhoto} from './NearbyPaper'
 import { ReadingMargins } from './ReadingMargins'
 import { ReaderQuote, type Quoting } from './ReaderQuote'
 import type { DiscoveryItem } from '../entrances/types'
@@ -27,11 +27,11 @@ export function paragraphText(text: string) {
     : part || null)
 }
 
-export function Reader({gentle,id, api, covered, departing, font, target, returnFocus, paper, setPaper, read, lookup, remember, onReply, back, returnLabel, items, reduced, quoting}: {
+export function Reader({gentle,id, api, covered, departing, font, target, returnFocus, paper, setPaper, read, openPhoto, lookup, remember, onReply, back, returnLabel, items, reduced, quoting}: {
   quoting?:Quoting
   gentle:boolean; items:DiscoveryItem[]; reduced:boolean;
   returnLabel?:string; id: string; api: DataAdapter; covered: boolean; departing: boolean; font: number; target?:ReadingMark; returnFocus?:string
-  paper?:Exploration; setPaper:(paper?:Exploration)=>void; read:(id:string)=>void; lookup:()=>void
+  paper?:Exploration; setPaper:(paper?:Exploration)=>void; read:(id:string)=>void; openPhoto:OpenPhoto; lookup:()=>void
   remember: (mark: ReadingMark) => void; onReply: (id: string, focus: string) => void; back: () => void
 }) {
   const present=useIsPresent()
@@ -124,7 +124,7 @@ export function Reader({gentle,id, api, covered, departing, font, target, return
   {visibleReader && entry && precision &&
     <PaperDialog className="nearby-paper" title={invitations[precision]} open={exploring}
       onDismiss={()=>setPaper()} onClosed={()=>{keepPaper(undefined);trigger.current?.focus({preventScroll:true})}}>
-      {displayedPaper && <NearbyPaper api={api} entry={entry} precision={precision} paper={displayedPaper} change={setPaper}
+      {displayedPaper && <NearbyPaper api={api} anchor={entry} openPhoto={photo=>{record();openPhoto(photo)}} precision={precision} paper={displayedPaper} change={setPaper}
         close={()=>setPaper()} read={id=>{record();read(id)}} lookup={lookup}/>}
     </PaperDialog>}
   </>

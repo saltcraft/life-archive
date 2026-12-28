@@ -3,10 +3,10 @@ import type {Radius} from './nearby'
 import {newId} from './newId'
 
 export type Desk = 'lookup' | 'albums' | 'curate'
-type Route = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Desk; initialSection?:'收日记'|'按篇整理'; importOnOpen?:boolean} | {kind:'photo'; photo:string; setId?:string|null; via?:'stage'|'albums'} | {kind:'entry'; entry: string; via?:string; para?:string} | {kind:'reply'; entry?: string; reply: string}
+type Route = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Desk; initialSection?:'收日记'|'按篇整理'; importOnOpen?:boolean} | {kind:'photo'; photo:string; setId?:string|null; via?:'stage'|'albums'|'nearby'} | {kind:'entry'; entry: string; via?:string; para?:string} | {kind:'reply'; entry?: string; reply: string}
 
 export type Page=Route & {visitId?:string;parentVisitId?:string}
-export type Exploration={radius:Radius;scroll:number;focus?:string}
+export type Exploration={radius:Radius;scroll:number;focus?:string;monthOpen?:boolean}
 type Visit={page:Page;mark?:ReadingMark;paper?:Exploration;replyTrigger?:string}
 type Arrival={visit:Visit;returning:boolean;focus?:string}
 
@@ -46,6 +46,8 @@ export function usePage(root:RefObject<HTMLElement|null>) {
     const focus=previous.page.kind==='reply' && previous.page.parentVisitId===next.page.visitId
       ?previous.replyTrigger:undefined
     cursor.current=pos
+    // An archived album may have invalidated this photo visit's original set.
+    if(next.page.kind==='photo')writeNative('replaceState')
     arrive({visit:next,returning:true,focus})
   }
   function validPosition(pos:number,direction:number){
@@ -71,7 +73,9 @@ export function usePage(root:RefObject<HTMLElement|null>) {
       if((kind==='entry' && (p.kind==='entry'||p.kind==='reply') && p.entry===id) ||
         (kind==='photo' && p.kind==='photo' && p.photo===id)){
         stack.current[i]=undefined
-      }else if(kind==='entry' && node.paper?.focus===id){
+        continue
+      }
+      if(node.paper?.focus===kind+':'+id){
         node.paper.focus=undefined
       }else if(p.kind==='photo'||p.kind==='stage'){
         if(kind==='photo_set' && p.setId===id)node.page={...p,setId:null}
@@ -142,7 +146,8 @@ export function usePage(root:RefObject<HTMLElement|null>) {
   function open(route:Route,replyTrigger?:string){
     const page:Page={...route}
     if(page.kind==='entry'||page.kind==='reply'||page.kind==='photo')page.visitId=newId()
-    if(page.kind==='reply' && page.entry)page.parentVisitId=current().page.visitId
+    if((page.kind==='reply' && page.entry) || ((page.kind==='photo'||page.kind==='entry') && page.via==='nearby'))
+      page.parentVisitId=current().page.visitId
     const next={page,replyTrigger}
     stack.current.splice(cursor.current+1,Infinity,next)
     cursor.current++

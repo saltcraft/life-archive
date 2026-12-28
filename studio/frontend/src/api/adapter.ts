@@ -3,7 +3,19 @@ import type { DiscoveryItem } from '../entrances/types'
 import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
 export interface Hit {entry_id:string; para_id:string; seq_no:number; text_raw:string}
-export interface Photo {photo_id:string; width:number; height:number; links:{entry_id:string}[]}
+export interface PhotoSummary {
+  photo_id:string
+  taken_date_raw:string|null
+  date_precision:DatePrecision
+  width:number
+  height:number
+  has_inner_margin:boolean
+  set_ids:string[]
+  confirmed_entry_ids:string[]
+}
+export interface Photo extends Pick<PhotoSummary,'photo_id'|'width'|'height'|'taken_date_raw'|'date_precision'> {
+  links:{entry_id:string}[]
+}
 export interface Album {set_id:string; title_raw:string; date_hint:string; set_note_raw?:string; set_note_written_at?:string; items:{photo_id:string}[]}
 export type AlbumSummary=Omit<Album,'items'> & {first_photo_id:string|null;photo_count:number}
 export interface Queue {
@@ -68,6 +80,7 @@ export interface DataAdapter {
   search(q:string):Promise<Hit[]>
   albums():Promise<AlbumSummary[]>
   album(id:string):Promise<Album>
+  photoSummaries():Promise<PhotoSummary[]>
   photo(id:string):Promise<Photo>
   orphans():Promise<{response_id:string;title_raw:string;note:string}[]>
   queue():Promise<Queue>

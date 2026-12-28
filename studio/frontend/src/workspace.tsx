@@ -1,7 +1,12 @@
 import {displayEntryTitle,displayEntryDate} from './core/displayDate'
-import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import type {DataAdapter} from './api/adapter'
-import type {Page} from './core/navigation'
+import type {Page,Exploration} from './core/navigation'
+import {PaperDialog} from './PaperDialog'
+import {NearbyPaper,invitations,type OpenPhoto} from './reader/NearbyPaper'
+import {parseMaterialDate} from './core/nearby'
+import {useResource} from './core/resource'
+export {useResource,ArchiveRevision} from './core/resource'
 
 import {PaperSelect} from './PaperFields'
 import {AnimatePresence,motion,useIsPresent} from 'framer-motion'
@@ -14,22 +19,6 @@ export function RouteLayer({children}:{children:ReactNode}){
     initial={reduced?false:{opacity:0}} animate={{opacity:1}} transition={reduced?{duration:0}:enterPaper}
     exit={{opacity:0,transition:reduced?{duration:0}:exitPaper}}>{children}</motion.div>
 }
-export const ArchiveRevision=createContext(0)
-
-export function useResource<T>(load:()=>Promise<T>, deps:readonly unknown[]) {
-  const [retry,setRetry]=useState(0)
-  const [result,setResult]=useState<{key:string; base:string; value?:T; failed?:boolean}>()
-  const base=JSON.stringify(deps), revision=useContext(ArchiveRevision)
-  const key=JSON.stringify([base,retry,revision])
-  useEffect(()=>{
-    let active=true
-    load().then(value=>{if(active)setResult({key,base,value})},()=>{if(active)setResult({key,base,failed:true})})
-    return ()=>{active=false}
-  },[key])
-  return {value:result?.base===base?result.value:undefined, lastValue:result?.value, pending:result?.key!==key,
-    error:result?.key===key && result.failed ? <button onClick={()=>setRetry(n=>n+1)}>读取失败，重试</button>:null}
-}
-
 export function Sheet({title,children}:{title:string; children:ReactNode}) {
   return <main className="work-sheet"><div className="work-column"><h1>{title}</h1>{children}</div></main>
 }
@@ -65,7 +54,10 @@ export function Lookup({collect,api,query,setQuery,month,setMonth,read,readOrpha
   </Sheet>
 }
 
-export function PhotoView({api,page,replace,read}:{api:DataAdapter;page:Extract<Page,{kind:'photo'}>;replace:(next:Page)=>void;read:(id:string)=>void}) {
+export function PhotoView({api,page,replace,read,paper,setPaper,nearbyEntry,openPhoto,lookup}:{
+  api:DataAdapter;page:Extract<Page,{kind:'photo'}>;replace:(next:Page)=>void;read:(id:string)=>void
+  paper?:Exploration;setPaper:(paper?:Exploration)=>void;nearbyEntry:(id:string)=>void;openPhoto:OpenPhoto;lookup:()=>void
+}) {
   const data=useResource(()=>api.photo(page.photo),[page.photo])
   const group=useResource(()=>page.setId?api.album(page.setId):Promise.resolve(null),[page.setId])
   const present=useIsPresent(),reduced=useReducedMotionPreference(),direction=useRef(1)
@@ -77,6 +69,12 @@ export function PhotoView({api,page,replace,read}:{api:DataAdapter;page:Extract<
   const frames=useRef(new Map<string,Promise<HTMLImageElement|undefined>>())
   const [frameId,setFrameId]=useState(''),[imageFailed,setImageFailed]=useState(false)
   const [imageAttempt,retryImage]=useState(0)
+  const shown=!data.pending && !imageFailed && frameId===page.photo && photo?.photo_id===frameId?photo:undefined
+  const precision=shown && parseMaterialDate(shown)?.precision
+  const trigger=useRef<HTMLButtonElement>(null)
+  const [lastPaper,keepPaper]=useState(paper)
+  useLayoutEffect(()=>{if(paper)keepPaper(paper)},[paper])
+  const displayedPaper=paper??lastPaper
   const ids=group.value?.items.map(p=>p.photo_id)??[page.photo]
   const index=ids.indexOf(page.photo), previous=ids[index-1], next=ids[index+1]
   useEffect(()=>{
@@ -146,7 +144,7 @@ export function PhotoView({api,page,replace,read}:{api:DataAdapter;page:Extract<
     return ()=>{window.removeEventListener('keydown',key);el?.removeEventListener('wheel',wheel)}
   },[group.value,group.error,page,present])
   const touch=useRef<{x:number;y:number}|null>(null)
-  return <main ref={pane} className="photo-view" aria-label="照片浏览" data-photo={page.photo}>
+  return <><main ref={pane} className="photo-view" aria-label="照片浏览" data-photo={page.photo}>
     {group.error || data.error}
     <div className="viewer-board" onTouchStart={e=>{touch.current={x:e.touches[0].clientX,y:e.touches[0].clientY}}} onTouchEnd={e=>{
       if(!touch.current)return
@@ -158,6 +156,17 @@ export function PhotoView({api,page,replace,read}:{api:DataAdapter;page:Extract<
     <div className="viewer-controls"><button disabled={index<=0} onClick={()=>turn(-1)} aria-label="上一张">←</button>
       <span className="viewer-folio"><span className="folio-current"><AnimatePresence initial={false} mode="popLayout"><motion.span key={page.photo}
         initial={reduced?false:{opacity:0,y:direction.current*4}} animate={{opacity:1,y:0}} exit={{opacity:0}} transition={{duration:reduced?0:.15}}>{index+1}</motion.span></AnimatePresence></span> / {ids.length}</span><button disabled={index>=ids.length-1} onClick={()=>turn(1)} aria-label="下一张">→</button></div>
-    <div>{[...new Set(photo && frameId===page.photo && photo.photo_id===frameId?photo.links.map(l=>l.entry_id):[])].map(id=><button key={id} onClick={()=>read(id)}>读当时写的那篇 · {id} ↗</button>)}</div>
-  </main>
+      <div className="viewer-links">
+        {shown && [...new Set(shown.links.map(l=>l.entry_id))].map(id=>
+          <button key={id} onClick={()=>read(id)}>读当时写的那篇 · {id} ↗</button>)}
+        {precision && <button className="nearby-open" ref={trigger} aria-haspopup="dialog" aria-expanded={!!paper}
+          onClick={()=>setPaper({radius:7,scroll:0})}>{invitations[precision]}</button>}
+      </div>
+    </main>
+    {present && shown && precision && <PaperDialog className="nearby-paper" title={invitations[precision]} open={!!paper}
+      onDismiss={()=>setPaper()} onClosed={()=>{keepPaper(undefined);trigger.current?.focus({preventScroll:true})}}>
+      {displayedPaper && <NearbyPaper api={api} anchor={shown} precision={precision} paper={displayedPaper}
+        change={setPaper} read={nearbyEntry} openPhoto={openPhoto} lookup={lookup} close={()=>setPaper()}/>}
+    </PaperDialog>}
+  </>
 }

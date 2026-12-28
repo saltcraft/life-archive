@@ -163,7 +163,10 @@ async function fixture(p,memory,dark){
   await p.waitForFunction(()=>document.activeElement.dataset.entry==='F004')
   await back(p);await hide(p);await back(p);await p.locator('.page-lookup').waitFor()
   await lookup(p,'F001');await show(p)
-  await emptyRanges(p)
+  // B3 adds a same-day independent photo. EMPTY below still tests both empty ranges.
+  await p.locator(sheet+' [data-photo="FP07"]').waitFor()
+  assert.equal(await p.locator(sheet+' [data-entry]').count(),0)
+  await cardLayout(p)
   await back(p);await hide(p)
   console.log('B2-01/02a/06/07/12 modal, back, position, identity PASS',memory?'memory':'native',dark?'dark':'light')
 }
@@ -380,7 +383,7 @@ async function journeys(p,url){
   let release
   const gate=new Promise(done=>release=done)
   await p.route(url+'catalog',async r=>{await gate;await r.fulfill({status:503,json:{}})},{times:1})
-  await show(p);await p.getByText('正在查阅日记…').waitFor()
+  await show(p);await p.getByText('正在查阅日记与照片…').waitFor()
   release();await btn(p,'读取失败，重试').waitFor()
   assert.doesNotMatch(await p.locator(sheet).innerText(),/没有找到/)
   await btn(p,'读取失败，重试').click();await p.locator(row).first().waitFor()

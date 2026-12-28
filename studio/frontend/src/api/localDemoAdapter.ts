@@ -2,7 +2,7 @@ import {BatchError,canonical,recheck,validateConfirmation,prepare,bodyKey,titleK
 import {exportReadable,sha256Hex} from '../core/exportReadable'
 import {storedEntryTitle} from '../core/displayDate'
 import {defaultReadingPrefs as defaults,validReadingPrefs} from './adapter'
-import type {Album, ArchiveItem, ArchiveKind, ArchiveOperation, BinItem, DataAdapter, PhotoMetadata, StorageStatus, StorageDegradedReason, ReadingPrefs, Simulation} from './adapter'
+import type {Album, ArchiveItem, ArchiveKind, ArchiveOperation, BinItem, DataAdapter, Photo, PhotoSummary, PhotoMetadata, StorageStatus, StorageDegradedReason, ReadingPrefs, Simulation} from './adapter'
 import type {DiscoveryItem} from '../entrances/types'
 import type {Entry, Reply, Session} from '../types/archive'
 
@@ -10,6 +10,11 @@ type Diary = Omit<Entry,'photos'|'links'|'paragraphs'> & {created_at?:string;sou
 type Paragraph = Entry['paragraphs'][number] & {entry_id:string; seq_no:number}
 type Quote = {entry_id:string; quote_id:string; para_id:string; char_start:number; char_end:number; quote_text:string; status:string; weight_override?:number; created_at?:string}
 type Print = {photo_id:string;orig_source_id?:string; width:number; height:number; url:string; has_inner_margin:number; taken_date_raw:string|null; date_precision:string; caption_raw:string|null}
+function photoDate(p:Print):Pick<Photo,'taken_date_raw'|'date_precision'>{
+  const precision=p.date_precision
+  return {taken_date_raw:typeof p.taken_date_raw==='string'?p.taken_date_raw:null,
+    date_precision:precision==='exact'||precision==='month'||precision==='year'?precision:'unknown'}
+}
 type Link = Entry['links'][number] & {entry_id:string|null}
 type Placement = {entry_id:string; photo_id:string; placement:string; anchor_para_id?:string; confirmed_by_user:number; link_id:string}
 type Seed = {
@@ -170,9 +175,30 @@ export class LocalDemoAdapter implements DataAdapter {
       .map(r=>({response_id:r.response_id,title_raw:r.title_raw||r.response_id,note:this.state.entry_ai_links.find(l=>l.response_id===r.response_id)?.note||'当前未关联篇目'}))
   }
   image(id:string){return required(this.state.photos.find(p=>p.photo_id===id)).url}
-  async photo(id:string){
+  async photoSummaries():Promise<PhotoSummary[]>{
+    const sets=new Set(this.sets().map(s=>s.set_id))
+    const entries=new Set(this.diaries().map(e=>e.entry_id))
+    const members=new Map<string,Set<string>>(),links=new Map<string,Set<string>>()
+    function add(index:Map<string,Set<string>>,photo:string,id:string){
+      if(!index.has(photo))index.set(photo,new Set())
+      index.get(photo)!.add(id)
+    }
+    for(const item of this.state.photo_set_items){
+      if(sets.has(item.set_id))add(members,item.photo_id,item.set_id)
+    }
+    for(const link of this.state.entry_photo_links){
+      if(link.confirmed_by_user===1 && entries.has(link.entry_id))add(links,link.photo_id,link.entry_id)
+    }
+    const photos=new Map(this.prints().map(p=>[p.photo_id,p]))
+    return [...photos.keys()].sort().map(photo_id=>{
+      const p=photos.get(photo_id)!
+      return {photo_id,...photoDate(p),width:p.width,height:p.height,has_inner_margin:!!p.has_inner_margin,
+        set_ids:[...members.get(photo_id)??[]].sort(),confirmed_entry_ids:[...links.get(photo_id)??[]].sort()}
+    })
+  }
+  async photo(id:string):Promise<Photo>{
     const p=required(this.prints().find(v=>v.photo_id===id))
-    return {...p,links:this.state.entry_photo_links.filter(l=>l.photo_id===id && l.confirmed_by_user && this.active('entry',l.entry_id))}
+    return {...p,...photoDate(p),links:this.state.entry_photo_links.filter(l=>l.photo_id===id && l.confirmed_by_user===1 && this.active('entry',l.entry_id))}
   }
   async albums(){return this.sets().map(a=>{
     const items=this.members(a.set_id)

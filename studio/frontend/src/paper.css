@@ -79,7 +79,7 @@
 .selection-bar {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 10px;color:var(--secondary);font-size:13px}
 .selection-bar span {min-width:0;overflow-wrap:anywhere}.selection-bar button {flex:none}
 .route-layer {position:fixed;inset:0;pointer-events:none}
-.route-layer>main {pointer-events:auto}
+.route-layer>main,.route-layer>.nearby-paper {pointer-events:auto}
 .route-layer[inert]>main {pointer-events:none}
 .route-layer[data-leaving] {z-index:1}
 .header-slot {position:relative;display:grid;align-items:center;min-width:0}
@@ -164,6 +164,11 @@ input[type=checkbox] {accent-color:var(--green)}
 .nearby-row:is(:hover,:focus-visible) .nearby-title {color:var(--green)}
 .studio[data-input=keyboard] .nearby-list button:focus-visible {outline-offset:-2px}
 .nearby-empty {padding:16px 0 24px;color:var(--secondary);line-height:1.8}
+.nearby-print {display:flex;align-items:center;gap:12px;font-size:13px;color:var(--secondary)}
+.nearby-print img {flex:none;width:56px;height:44px;object-fit:contain}
+.nearby-month {display:block;width:100%;padding:16px 0;text-align:left;border-top:1px solid var(--rule);color:var(--secondary);font-size:14px}
+.nearby-month:hover,.nearby-row:hover .nearby-print {color:var(--green)}
+.viewer-links {display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 20px;font-size:14px}
 .nearby-paper footer {flex:none;text-align:right;font-size:13px;color:var(--muted);border-top:1px solid var(--rule);padding:10px 0 14px}
 .nearby-paper footer button {padding:5px 0}
 @media(max-width:520px) {

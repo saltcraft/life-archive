@@ -108,6 +108,35 @@ def single(c, sql, args):
     return data[0]
 
 
+def photo_summaries(c):
+    # Reduce the two independent many-to-many relations before joining either
+    # to photos. One statement also gives all three reads the same snapshot.
+    rows = db.rows(c, """
+        WITH memberships AS (
+            SELECT i.photo_id, json_group_array(DISTINCT i.set_id) AS sets
+            FROM photo_set_items i JOIN photo_sets s USING(set_id)
+            WHERE s.deleted_at IS NULL GROUP BY i.photo_id
+        ), confirmed AS (
+            SELECT l.photo_id, json_group_array(DISTINCT l.entry_id) AS entries
+            FROM entry_photo_links l JOIN entries e USING(entry_id)
+            WHERE l.confirmed_by_user=1 AND e.deleted_at IS NULL GROUP BY l.photo_id
+        )
+        SELECT p.photo_id,p.taken_date_raw,p.date_precision,p.width,p.height,
+               p.has_inner_margin,p.derived_ops_json,m.sets,c.entries
+        FROM photos p LEFT JOIN memberships m USING(photo_id)
+                      LEFT JOIN confirmed c USING(photo_id)
+        WHERE p.deleted_at IS NULL ORDER BY p.photo_id""")
+    result = []
+    for row in rows:
+        photo_import.for_display(row)
+        result.append(dict(photo_id=row["photo_id"], taken_date_raw=row["taken_date_raw"],
+                           date_precision=row["date_precision"], width=row["width"], height=row["height"],
+                           has_inner_margin=bool(row["has_inner_margin"]),
+                           set_ids=sorted(json.loads(row["sets"] or "[]")),
+                           confirmed_entry_ids=sorted(json.loads(row["entries"] or "[]"))))
+    return result
+
+
 def fixture_get(c, path, args, root):
     value = lambda name, default="": args.get(name,[default])[0]
     if path == "entry-count":
@@ -130,6 +159,8 @@ def fixture_get(c, path, args, root):
                     SELECT s.*,m.photo_id AS first_photo_id,coalesce(m.total,0) AS photo_count FROM photo_sets s
                     LEFT JOIN members m ON m.set_id=s.set_id AND m.position=1
                     WHERE s.deleted_at IS NULL ORDER BY s.date_hint,s.set_id""")
+    if path == "photo-summaries":
+        return photo_summaries(c)
     if path == "photos":
         return [photo_import.for_display(p) for p in db.rows(c,"SELECT * FROM photos WHERE deleted_at IS NULL ORDER BY photo_id")]
     if path == "curation":

@@ -1,7 +1,7 @@
 import {BatchError} from '../core/batchImport'
 import type {DatePrecision} from '../core/displayDate'
 import {PrefsReadError,downloadFile,type ExportKind,type ExportReceipt,validReadingPrefs} from './adapter'
-import type { DataAdapter, ArchiveItem, ArchiveOperation, BinItem, Album, AlbumSummary, Hit, Queue, Photo, Simulation, ReadingPrefs, PhotoMetadata } from './adapter'
+import type { DataAdapter, ArchiveItem, ArchiveOperation, BinItem, Album, AlbumSummary, Hit, Queue, Photo, PhotoSummary, Simulation, ReadingPrefs, PhotoMetadata } from './adapter'
 import type { DiscoveryItem } from '../entrances/types'
 import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
@@ -131,6 +131,7 @@ export class HttpAdapter implements DataAdapter {
   search(q:string) {return this.json<Hit[]>('search?q='+encodeURIComponent(q))}
   albums() {return this.json<AlbumSummary[]>('sets')}
   album(id:string) {return this.json<Album>('sets/'+encodeURIComponent(id))}
+  photoSummaries() {return this.json<PhotoSummary[]>('photo-summaries')}
   photo(id:string) {return this.json<Photo>('photos/'+encodeURIComponent(id))}
   orphans(){return this.json<{response_id:string;title_raw:string;note:string}[]>('orphan-responses')}
   queue() {return this.json<Queue>('curation')}

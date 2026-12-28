@@ -18,7 +18,7 @@ import {SaveToast} from './SaveToast'
 import {TrashControls,BinList} from './ArchiveTrash'
 import {firstPrefs,usePaperTheme,type CaptionTone} from './core/theme'
 import {defaultReadingPrefs,PrefsReadError} from './api/adapter'
-import type {ReadingPrefs,ArchiveOperation,DataAdapter,StorageStatus} from './api/adapter'
+import type {ReadingPrefs,ArchiveOperation,DataAdapter,StorageStatus,PhotoSummary} from './api/adapter'
 import {Curation} from './curation'
 import type {Desk} from './core/navigation'
 import './style.css'
@@ -314,6 +314,10 @@ function Studio() {
     }
     open({kind:'photo',photo,setId,via:page.kind==='albums'?'albums':'stage'})
   }
+  function nearbyPhoto({photo_id,set_ids}:PhotoSummary){
+    open({kind:'photo',photo:photo_id,setId:set_ids.length===1?set_ids[0]:null,via:'nearby'})
+  }
+  function nearbyEntry(entry:string){open({kind:'entry',entry,via:'nearby'})}
   function refreshPool(clueId?:string){
     if(clueId){wantedClue.current=clueId}
     setAttempt(n=>n+1)
@@ -349,11 +353,12 @@ function Studio() {
   }
   const onDesk=page.kind==='stage'||page.kind==='lookup'||page.kind==='albums'||page.kind==='curate'
   const entryVia=page.kind==='entry'?page.via:undefined
-  const origins:Record<string,string>={lookup:'返回查阅',photo:'返回照片',curate:'返回整理',albums:'返回照片页',reply:'返回历史回应',entry:'返回正文'}
+  const origins:Record<string,string>={nearby:'返回时间探索',lookup:'返回查阅',photo:'返回照片',curate:'返回整理',albums:'返回照片页',reply:'返回历史回应',entry:'返回正文'}
   function leaveArticle(){back()}
   const innerReturn=page.kind==='entry'?(origins[entryVia??'']??'回到封面'):
     page.kind==='reply'?(page.entry?'返回正文':'返回查阅'):
-    page.kind==='photo' && page.via==='stage'?'回到封面':page.kind==='photo' && page.via==='albums'?'返回照片页':'返回上一层'
+    page.kind==='photo' && page.via==='stage'?'回到封面':page.kind==='photo' && page.via==='albums'?'返回照片页':
+    page.kind==='photo' && page.via==='nearby'?'返回时间探索':'返回上一层'
   if(!session)return <ArchiveRevision.Provider value={attempt}><div ref={studio} className="studio page-stage"><main className="stage"><p role="status">
     {message || <DelayedStatus>正在打开工作区…</DelayedStatus>}
     {message && <button onClick={()=>setAttempt(n=>n+1)}>重试</button>}
@@ -382,7 +387,8 @@ function Studio() {
     <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key="lookup"><Lookup collect={collect} api={api} query={query} setQuery={setQuery} month={month} setMonth={setMonth} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
     {page.kind==='albums' && <RouteLayer key="albums"><PhotoGallery archiveChanged={archiveChanged} api={api} items={items} open={enterPhoto} returnPlace={galleryReturn}
       editing={session?.writable?{changed:refreshPool,notify,initialOpen:page.importOnOpen}:undefined}/></RouteLayer>}
-    {page.kind==='photo' && <RouteLayer key="photo"><PhotoView api={api} page={page} replace={replace} read={readFrom}/></RouteLayer>}
+    {page.kind==='photo' && <RouteLayer key="photo"><PhotoView key={page.visitId} api={api} page={page} replace={replace} read={readFrom}
+      paper={visit.paper} setPaper={setPaper} nearbyEntry={nearbyEntry} openPhoto={nearbyPhoto} lookup={()=>go('lookup')}/></RouteLayer>}
     {page.kind==='curate' && session?.writable && <RouteLayer key="curate"><Curation intake={intake} font={font} initialSection={page.initialSection} api={api} items={items} changed={refreshPool} notify={notify}/></RouteLayer>}</AnimatePresence>
     <PaperDialog open={quick} className="command-panel" title="快速查阅" onDismiss={()=>setQuick(false)} onClosed={()=>setPaletteReady(false)}>
       {paletteReady && <Palette go={go} read={readFrom}/>}<button onClick={()=>setQuick(false)}>关闭</button></PaperDialog>
@@ -390,7 +396,7 @@ function Studio() {
       key={article.visitId} returnLabel={innerReturn} api={api} id={article.entry} font={font}
       covered={page.kind==='reply'} departing={!backstage}
       target={readingTarget(returning,resume,reading.mark,article.para)} returnFocus={returnFocus}
-      paper={reading.paper} setPaper={setPaper} read={readFrom} lookup={()=>go('lookup')}
+      paper={reading.paper} setPaper={setPaper} read={nearbyEntry} openPhoto={nearbyPhoto} lookup={()=>go('lookup')}
       quoting={session?.writable===true?{changed:refreshAfterQuote,notify}:undefined}
       remember={mark=>{if(resume)reading.mark=mark}}
       onReply={(reply,from)=>open({kind:'reply',entry:article.entry,reply},from)} back={leaveArticle}/>}</AnimatePresence>
