@@ -74,13 +74,13 @@ def local(path):
     for part in (*reversed(path.parents), path):
         try:
             info = part.lstat()
-            # On Windows the last SQLite connection may still be deleting
-            # its sidecars. Retry zero-link regular files briefly, never links.
-            if os.name == "nt" and part == path and part.name.endswith(
+            # A concurrent last close can unlink a SQLite sidecar during lstat.
+            # Recheck only zero-link regular files, never accept a linked file.
+            if part == path and part.name.endswith(
                     (".sqlite-wal", ".sqlite-shm", ".sqlite-journal")):
                 for delay in (0.001, 0.004, 0.016):
                     if (info.st_nlink != 0 or not stat.S_ISREG(info.st_mode)
-                            or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                         break
                     time.sleep(delay)
                     info = part.lstat()

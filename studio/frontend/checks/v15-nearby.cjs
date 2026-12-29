@@ -78,9 +78,13 @@ async function lookup(p,id){
   await p.locator(reader+' h1').waitFor()
 }
 async function end(p,offset=0){
-  await p.locator(reader).evaluate((el,d)=>el.scrollTop=el.scrollHeight-el.clientHeight-d,offset)
-  await p.waitForTimeout(90)
-  return position(p)
+  return p.locator(reader).evaluate(async(el,d)=>{
+    // Reader updates the progress transform and reading mark on scroll.
+    const before=el.scrollTop
+    el.scrollTop=el.scrollHeight-el.clientHeight-d
+    if(el.scrollTop!==before)await new Promise(resolve=>el.addEventListener('scroll',resolve,{once:true}))
+    return el.scrollTop
+  },offset)
 }
 async function geometry(p){
   return p.locator(reader).evaluate(el=>{

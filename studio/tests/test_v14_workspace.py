@@ -75,7 +75,6 @@ class WorkspaceTests(unittest.TestCase):
             self.assertIn(word, message)
         return message
 
-    @unittest.skipUnless(os.name == "nt", "Windows SQLite sidecar removal")
     def test_disappearing_sidecar(self):
         db.context()
         original = Path.lstat
@@ -89,7 +88,7 @@ class WorkspaceTests(unittest.TestCase):
                 links = next(states)
                 if links is None:
                     raise FileNotFoundError
-                return SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=links, st_file_attributes=0)
+                return SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=links)
             with patch.object(db, "DATA", self.data), patch.object(Path, "lstat", inspect):
                 return db.local(sidecar)
 

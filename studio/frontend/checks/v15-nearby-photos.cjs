@@ -13,7 +13,12 @@ const list=card+' .nearby-list'
 const picture=(p,id)=>p.locator(list+' [data-photo="'+id+'"]')
 const entry=(p,id)=>p.locator(list+' [data-entry="'+id+'"]')
 const toggle=p=>p.locator(card+' .nearby-month')
-const ready=p=>p.locator(list+'[aria-busy=false]').waitFor()
+async function ready(p,expectFailure=false){
+  const settled=p.locator(list+'[aria-busy=false]')
+  await settled.waitFor()
+  assert.equal(await settled.getByRole('button',{name:'读取失败，重试',exact:true}).count(),expectFailure?1:0,
+    'unexpected nearby catalog result')
+}
 const show=async p=>{await p.locator('.nearby-open').click();await ready(p)}
 const close=async p=>{await click(p,'关闭时间探索');await p.locator(card).waitFor({state:'hidden'})}
 const frame=async(p,id)=>{
@@ -361,7 +366,7 @@ async function changes(p){
   await p.waitForFunction(()=>!!window.releaseRead)
   assert.match(await p.locator(list).innerText(),/正在查阅/)
   await close(p);await p.evaluate(()=>window.holdRead='fail')
-  await show(p)
+  await p.locator('.nearby-open').click();await ready(p,true)
   assert.doesNotMatch(await p.locator(list).innerText(),/没有找到/)
   await click(p,'读取失败，重试');await picture(p,'FP07').waitFor()
   await p.evaluate(()=>window.releaseRead());await p.waitForTimeout(120)

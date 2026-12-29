@@ -75,6 +75,9 @@ async function exercise(browser,url,size,reduced,probe){
     return route.continue()
   })
   let phase='封面'
+  page.on('response',r=>{
+    if(r.status()>=400)errors.push(phase+' '+httpFailure(r,url))
+  })
   try{
     await page.goto(url);await has('.fixture-label')
     assert.equal(await page.locator('.window-controls,meta[name="la-desktop-frame"]').count(),0)
@@ -426,6 +429,11 @@ async function exercise(browser,url,size,reduced,probe){
   }catch(e){throw new Error(phase+' '+size.width+' '+JSON.stringify(await page.evaluate(()=>({page:document.querySelector('.studio')?.className,focus:document.activeElement?.tagName,members:document.querySelectorAll('.member-wall button').length})))+': '+e.stack+'; page errors '+errors.join('|'))}
   finally{await ctx.close()}
 }
+// Keep the random session prefix and search terms out of failure reports.
+function httpFailure(r,url){
+  const path=r.url().startsWith(url)?r.url().slice(url.length).split('?')[0]:'<outside fixture>'
+  return r.status()+' '+r.request().method()+' /'+path
+}
 async function withFixture(suite,{lease=false}={}){
   const checks=workspace()
   const proc=spawn(python,['-E','-B','-X','utf8','-u','-c',service,'--scope','fixture',...(lease?['--lease']:[])],{stdio:['pipe','pipe','inherit'],windowsHide:true,cwd:root,env:{...process.env,LIFE_ARCHIVE_DATA_DIR:checks}})
@@ -437,14 +445,19 @@ async function withFixture(suite,{lease=false}={}){
     assert.match(url,/^http:\/\/127\.0\.0\.1:\d+\//)
     const probe=async()=>{proc.stdin.write('quotes\n');return JSON.parse((await lines.next()).value)}
     browser=await chromium.launch({executablePath,headless:true,args:['--disable-background-networking']})
-    const issues=[]
+    const issues=[],responses=[]
     browser.on('context',ctx=>{
+      ctx.on('response',r=>{if(r.status()>=400)responses.push(httpFailure(r,url))})
       ctx.on('weberror',event=>issues.push(event.error().message))
       ctx.on('request',req=>{
         if(/^https?:/.test(req.url()) && new URL(req.url()).origin!==new URL(url).origin)issues.push(req.url())
       })
     })
-    await suite(browser,url,probe,checks)
+    try{await suite(browser,url,probe,checks)}
+    catch(e){
+      if(responses.length)e.stack+='\nFixture HTTP responses >=400 (including intentional failures): '+responses.join(' | ')
+      throw e
+    }
     assert.deepEqual(issues,[])
   }finally{await browser?.close();proc.stdin.end()
     const code=await stopped
@@ -492,7 +505,10 @@ async function coldStart(browser,url){
     await button('Life Archive').click();await button('导入照片').click()
     const pixels=await page.evaluate(()=>document.createElement('canvas').toDataURL().split(',')[1])
     await page.locator('input[type=file]').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(pixels,'base64')})
-    await button('确认导入').click();await page.locator('.import-dialog').waitFor({state:'hidden'})
+    const [refresh]=await Promise.all([page.waitForResponse(url+'discovery'),button('确认导入').click()])
+    assert.equal(refresh.status(),200,'post-import discovery')
+    await page.locator('.import-dialog').waitFor({state:'hidden'})
+    await page.locator('.singles-wall').waitFor()
     await page.locator('.singles-wall .gallery-print button').first().click()
     await page.locator('.mounted-photo').waitFor()
     await page.goBack();await page.locator('.singles-wall .gallery-print').first().waitFor()

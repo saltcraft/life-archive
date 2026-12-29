@@ -154,8 +154,11 @@ async function pages(page){
     await page.emulateMedia({colorScheme:'dark'});await theme(page,'dark')
   }
   await original('.entry-hero img')
-  await page.locator('#F001-P1').evaluate(p=>{
-    p.scrollIntoView({block:'center'})
+  await page.locator('#F001-P1').evaluate(async p=>{
+    // The pane wakes on scroll. Drain the event from this move before testing F.
+    const pane=p.closest('#reader'),before=pane.scrollTop
+    p.scrollIntoView({block:'center',behavior:'instant'})
+    if(pane.scrollTop!==before)await new Promise(resolve=>pane.addEventListener('scroll',resolve,{once:true}))
     getSelection().setBaseAndExtent(p.firstChild,2,p.firstChild,5)
   })
   await dark(page,'.reader-quote')
