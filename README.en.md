@@ -1,4 +1,4 @@
-[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.5.0`
+[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.5.1`
 
 # Life Archive
 
@@ -40,14 +40,14 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 
 ### A · Try the fictional demo (no install, Chinese-language UI)
 
-Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.5.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.5.0/life-archive-demo-v1.5.0.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.0) and double-click it offline.
+Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.5.1.html`](https://github.com/saltcraft/life-archive/releases/download/v1.5.1/life-archive-demo-v1.5.1.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.1) and double-click it offline.
 
 The demo starts with the fictional *Paperfold Riverbank* archive and saves changes to your browser's local storage (clearing site storage resets it). If private mode blocks storage or browser quota is full, read-only browsing still works and any write explicitly warns that changes only last for the current tab and will be lost on reload—never store real diaries in the browser demo.
 
 ### B · Run the full local archive (recommended prebuilt zip, no Node.js required)
 
 1. Install **Python 3.11+** on Windows, macOS, or Linux;
-2. Download and unzip [`life-archive-v1.5.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.5.0/life-archive-v1.5.0-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.0) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
+2. Download and unzip [`life-archive-v1.5.1-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.5.1/life-archive-v1.5.1-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.1) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
 3. Install the two backend packages and launch:
 
 ```sh
@@ -79,7 +79,7 @@ npm --prefix studio/frontend run build
 
 ## Upgrading and choosing a data directory
 
-**Close all instances and back up the entire data directory before upgrading.** Upgrading from v1.4.0 to v1.5.0 keeps schema v4 and the same dependencies. No migration is required. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. For a personal archive with a saved external binding, add `--require-external` when launching the server or desktop app, or when creating its shortcut. If the binding is missing, startup stops before falling back to the built-in directory. Check the location before launching from a fresh extraction.
+**Close all instances and back up the entire data directory before upgrading.** Upgrading from v1.4.0 to v1.5.1 keeps schema v4 and the same dependencies. No migration is required. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. For a personal archive with a saved external binding, add `--require-external` when launching the server or desktop app, or when creating its shortcut. If the binding is missing, startup stops before falling back to the built-in directory. Check the location before launching from a fresh extraction.
 
 **An empty external directory no longer creates an archive on launch.** From the project root, run `python -B -m studio.backend.server show-config`. Replace `show-config` with one command below. Use the absolute path to the root **containing** `personal/`, such as `D:\LifeArchiveData` or `"$HOME/LifeArchiveData"`. Keep it separate from the installation and configuration file. Avoid `..`, symlinks and junctions.
 
