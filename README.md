@@ -1,4 +1,4 @@
-[简体中文](README.md) · [English](README.en.md) · **[在线虚构演示（Live Demo）](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.4.0`
+[简体中文](README.md) · [English](README.en.md) · **[在线虚构演示（Live Demo）](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.5.0`
 
 # Life Archive
 
@@ -25,6 +25,8 @@
 
 - **静默舞台与磁力翻句**：封面默认加权随机呈现摘句与照片，摘句附日期落款。向前继续偶遇，向后回看已走过的线索，也可按年月与原文字句直接查阅。
 - **无压迫阅读**：阅读正文时静置 7 秒或按 `F` 进入余光留白，移动指针或滚动唤回界面。短暂折返历史回应或查阅后可续读原段，原文中的连续长横线独立成行。
+- **纸色**。在阅读设置中选择「暖纸」「暗纸」或「跟随系统」。默认暖纸，照片保持原色。
+- **看看那几天**。在篇末打开居中纸面卡片，可在前后 7 天与前后 30 天间来回切换。同月仅注明月份的材料默认折叠。独立照片可从卡片打开，也可从看图页回望同期材料，折返时回到原位。
 - **在正文中摘句**。选中同一段内的文字，点「留下这句话」即可保存。按 `Esc` 可取消选区。可读包按北京时间（UTC+8）标注摘录日期，没有可靠时间时留空。
 - **整理分三级**。从「整理」进入「提醒」「收日记」或「按篇整理」，再选择具体任务。「提醒」用细下划线区分「待摘句」「未关联回应」两个标签，展开底部的「暂不处理」可恢复提醒。「收日记」分为「手写一篇」和「批量导入」。在「按篇整理」中可切换相邻篇目，展开「历史回应」补录回应。
 - **先预览再收下**。手写日记可预览排版，暖纸表单在出错字段旁提示修正。日记、回应和批导草稿在同一次打开期间随页面切换保留，刷新或关闭后可能丢失。
@@ -36,14 +38,14 @@
 
 ### A · 先体验虚构演示（免安装）
 
-直接打开 [GitHub Pages 在线演示](https://saltcraft.github.io/life-archive/)，或从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.4.0) 下载单文件 [`life-archive-demo-v1.4.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.4.0/life-archive-demo-v1.4.0.html) 双击即可完全离线运行。
+直接打开 [GitHub Pages 在线演示](https://saltcraft.github.io/life-archive/)，或从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.0) 下载单文件 [`life-archive-demo-v1.5.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.5.0/life-archive-demo-v1.5.0.html) 双击即可完全离线运行。
 
 演示预置「折纸河岸」虚构档案，改动默认保存在当前浏览器本地存储中（清除站点存储即重置）。若浏览器处于隐私模式禁写或存储配额已满，页面仍可只读浏览，且会在写入时明确提示**仅本次打开有效、刷新后会丢失**——请勿在浏览器演示中存放真实日记。
 
 ### B · 运行本地完整档案（推荐预编译包，无需 Node.js）
 
 1. 在 Windows、macOS 或 Linux 安装 **Python 3.11+**；
-2. 从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.4.0) 下载 [`life-archive-v1.4.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.4.0/life-archive-v1.4.0-prebuilt.zip) 并解压（已内含预编译前端 `studio/frontend/dist/`，**不需要安装 Node.js**）；
+2. 从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.0) 下载 [`life-archive-v1.5.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.5.0/life-archive-v1.5.0-prebuilt.zip) 并解压（已内含预编译前端 `studio/frontend/dist/`，**不需要安装 Node.js**）；
 3. 在解压目录安装 2 个后端依赖并启动：
 
 ```sh
@@ -52,7 +54,7 @@ python -m pip install -r studio/backend/requirements.txt
 
 Windows 在 PowerShell 运行 `./scripts/start.cmd`，macOS / Linux 运行 `./scripts/start.sh`（若系统仅提供 `python3`，用 `python3` 替换上述命令中的 `python`）。首次打开为空档案，可先收下第一篇日记或导入照片；运行 `start-demo.cmd` / `start-demo.sh` 可体验独立的本地虚构库。
 
-#### 可选 · Windows 11 原生暖纸桌面阅读窗
+#### 可选 · Windows 11 原生桌面阅读窗
 
 在同一个 Python 环境中安装桌面组件，再从 PowerShell 启动：
 
@@ -61,7 +63,7 @@ python -m pip install -r studio/backend/requirements-desktop.txt
 ./scripts/start-desktop.cmd
 ```
 
-有未保存内容时，WebView2 先在页内显示暖纸确认框，可继续编辑或放弃更改。页面在 500 毫秒内未应答时，Windows 会弹出原生确认框。原生窗口的标题栏随封面、正文和回应换色，按 `F11` 可全屏或退出全屏。运行 `./scripts/install-start-menu.cmd` 可为当前用户添加 Life Archive 开始菜单条目。可选桌面组件缺失时会回退至 Chrome 或 Edge 独立应用窗，系统找不到这两个浏览器时使用默认浏览器。
+有未保存内容时，WebView2 先在页内显示暖纸确认框，可继续编辑或放弃更改。页面在 500 毫秒内未应答时，Windows 会弹出原生确认框。原生窗口的标题栏随封面、正文和回应分别适配暖纸与暗纸，共六种配色，按 `F11` 可全屏或退出全屏。运行 `./scripts/install-start-menu.cmd` 可为当前用户添加 Life Archive 开始菜单条目。可选桌面组件缺失时会回退至 Chrome 或 Edge 独立应用窗，系统找不到这两个浏览器时使用默认浏览器。
 
 ### C · 从源码完整构建（适合开发者）
 
@@ -75,7 +77,7 @@ npm --prefix studio/frontend run build
 
 ## 升级与数据目录
 
-**升级前请关闭所有实例，手工备份完整数据目录。** 从 v1.3.1 升级至 v1.4.0，数据库仍为 v4，无需迁移，依赖不变。没有临时覆盖或持久绑定时，首次启动会在安装目录的 `data/personal/` 创建空库。虚构演示使用 `data/demo/fixture/`。换到新解压目录前，请先确认沿用哪份数据。
+**升级前请关闭所有实例，手工备份完整数据目录。** 从 v1.4.0 升级至 v1.5.0，数据库仍为 v4，无需迁移，依赖不变。没有临时覆盖或持久绑定时，首次启动会在安装目录的 `data/personal/` 创建空库。虚构演示使用 `data/demo/fixture/`。使用持久绑定的个人档案时，可给服务或桌面启动命令加上 `--require-external`，也可在创建个人快捷方式时启用。找不到绑定时会停止启动，防止回退至内置目录。换到新解压目录前，请先确认沿用哪份数据。
 
 **从 v1.4 起，外置空目录不会在启动时自动建库。** 在工程根目录运行 `python -B -m studio.backend.server show-config`，将末尾的 `show-config` 换成下表中的命令即可管理。根目录指**包含** `personal/` 的那一级，例如 `D:\LifeArchiveData` 或 `"$HOME/LifeArchiveData"`。请使用与工程、配置文件互不重叠的绝对路径，避开 `..`、符号链接和目录联接。
 
@@ -139,6 +141,7 @@ python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
 npm --prefix studio/frontend run build
 npm --prefix studio/frontend run build:portable-demo
 node studio/tests/test_encounter.mjs
+node studio/tests/test_nearby.mjs
 node studio/tests/portable_checks.mjs
 node studio/frontend/checks/v11-fixture.cjs
 node studio/frontend/checks/stage-motion.cjs
@@ -147,6 +150,9 @@ node studio/frontend/checks/v13-export.cjs
 node studio/frontend/checks/v13-batch-import.cjs
 node studio/frontend/checks/v14-quotes.cjs
 node studio/frontend/checks/v14-intake.cjs
+node studio/frontend/checks/v15-theme.cjs
+node studio/frontend/checks/v15-nearby.cjs
+node studio/frontend/checks/v15-nearby-photos.cjs
 ```
 
 ## 本地安全

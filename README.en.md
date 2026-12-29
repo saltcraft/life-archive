@@ -1,4 +1,4 @@
-[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.4.0`
+[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.5.0`
 
 # Life Archive
 
@@ -27,6 +27,8 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 
 - **Quiet stage and magnetic page turns**: Weighted discovery brings selected passages and photographs to the cover, with a date beneath each passage. Move forward to discover a new clue and back to retrace your route, or look up entries by month and original wording.
 - **Uncluttered reading:** Stay still for 7 seconds or press `F` to fade chrome into the margins; resume your paragraph when stepping briefly between an entry and its historical response. Long runs of em dashes in the original text sit on a line of their own.
+- **Paper color.** Choose warm paper (the default), dark paper, or the system setting. Photos keep their original colors.
+- **Explore nearby dates.** Open 看看那几天 at the end of a dated entry. The centered card lets you switch between 7 and 30 days on either side. Items dated only to the same month appear in a collapsed section. Open an independent photo from the card or explore nearby material from the photo itself. Returning restores your place.
 - **Save a passage while reading.** Select text within one paragraph and click 留下这句话. Press `Esc` to dismiss the selection. The readable export shows the date you saved the passage in Beijing time (UTC+8) when a reliable timestamp exists.
 - **Organize in three steps.** Open 整理, choose a section and then a task. Under 提醒, two tabs with a thin underline separate entries awaiting quotes from those without linked responses. Expand 暂不处理 at the bottom to restore a reminder. 收日记 has tabs for a single entry and batch import. Under 按篇整理, step between entries and expand 历史回应 to add a response.
 - **Review before saving.** Preview the layout of a handwritten entry and correct highlighted fields inline. Entry, response and batch drafts survive navigation within the same session. Reloading or closing the page can discard them.
@@ -38,14 +40,14 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 
 ### A · Try the fictional demo (no install, Chinese-language UI)
 
-Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.4.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.4.0/life-archive-demo-v1.4.0.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.4.0) and double-click it offline.
+Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.5.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.5.0/life-archive-demo-v1.5.0.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.0) and double-click it offline.
 
 The demo starts with the fictional *Paperfold Riverbank* archive and saves changes to your browser's local storage (clearing site storage resets it). If private mode blocks storage or browser quota is full, read-only browsing still works and any write explicitly warns that changes only last for the current tab and will be lost on reload—never store real diaries in the browser demo.
 
 ### B · Run the full local archive (recommended prebuilt zip, no Node.js required)
 
 1. Install **Python 3.11+** on Windows, macOS, or Linux;
-2. Download and unzip [`life-archive-v1.4.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.4.0/life-archive-v1.4.0-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.4.0) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
+2. Download and unzip [`life-archive-v1.5.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.5.0/life-archive-v1.5.0-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.0) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
 3. Install the two backend packages and launch:
 
 ```sh
@@ -54,7 +56,7 @@ python -m pip install -r studio/backend/requirements.txt
 
 Run `./scripts/start.cmd` from PowerShell on Windows, or `./scripts/start.sh` on macOS/Linux (use `python3` if `python` is unavailable). The archive starts empty, ready for your first diary entry or photos. Use `start-demo.cmd` or `start-demo.sh` for the isolated local fictional archive.
 
-#### Optional · Windows 11 warm-paper reading window
+#### Optional · Windows 11 desktop reading window
 
 Install the optional desktop packages into the same Python environment, then launch from PowerShell:
 
@@ -63,7 +65,7 @@ python -m pip install -r studio/backend/requirements-desktop.txt
 ./scripts/start-desktop.cmd
 ```
 
-When you close WebView2 with unsaved work, a warm-paper dialog asks whether to continue editing or discard changes. If the page does not acknowledge the request within 500 ms, Windows shows a native prompt. Its title bar follows the cover, entry, and response colors, and `F11` toggles fullscreen. Run `./scripts/install-start-menu.cmd` to create a Start menu shortcut for the current user. When the optional desktop packages are unavailable, the launcher uses a standalone Chrome or Edge app window, or the default browser if neither is available.
+When you close WebView2 with unsaved work, a warm-paper dialog asks whether to continue editing or discard changes. If the page does not acknowledge the request within 500 ms, Windows shows a native prompt. Its title bar has six color states, one for each combination of view (cover, entry, or response) and paper color (warm or dark), and `F11` toggles fullscreen. Run `./scripts/install-start-menu.cmd` to create a Start menu shortcut for the current user. When the optional desktop packages are unavailable, the launcher uses a standalone Chrome or Edge app window, or the default browser if neither is available.
 
 ### C · Build from source (for developers)
 
@@ -77,7 +79,7 @@ npm --prefix studio/frontend run build
 
 ## Upgrading and choosing a data directory
 
-**Close all instances and back up the entire data directory before upgrading.** v1.4.0 keeps the v1.3.1 schema (v4) and dependencies. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. Check the location before launching from a fresh extraction.
+**Close all instances and back up the entire data directory before upgrading.** Upgrading from v1.4.0 to v1.5.0 keeps schema v4 and the same dependencies. No migration is required. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. For a personal archive with a saved external binding, add `--require-external` when launching the server or desktop app, or when creating its shortcut. If the binding is missing, startup stops before falling back to the built-in directory. Check the location before launching from a fresh extraction.
 
 **An empty external directory no longer creates an archive on launch.** From the project root, run `python -B -m studio.backend.server show-config`. Replace `show-config` with one command below. Use the absolute path to the root **containing** `personal/`, such as `D:\LifeArchiveData` or `"$HOME/LifeArchiveData"`. Keep it separate from the installation and configuration file. Avoid `..`, symlinks and junctions.
 
@@ -141,6 +143,7 @@ python -B -X utf8 -m unittest discover -s studio/tests -p "test_*.py" -v
 npm --prefix studio/frontend run build
 npm --prefix studio/frontend run build:portable-demo
 node studio/tests/test_encounter.mjs
+node studio/tests/test_nearby.mjs
 node studio/tests/portable_checks.mjs
 node studio/frontend/checks/v11-fixture.cjs
 node studio/frontend/checks/stage-motion.cjs
@@ -149,6 +152,9 @@ node studio/frontend/checks/v13-export.cjs
 node studio/frontend/checks/v13-batch-import.cjs
 node studio/frontend/checks/v14-quotes.cjs
 node studio/frontend/checks/v14-intake.cjs
+node studio/frontend/checks/v15-theme.cjs
+node studio/frontend/checks/v15-nearby.cjs
+node studio/frontend/checks/v15-nearby-photos.cjs
 ```
 
 ## Local security

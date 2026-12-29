@@ -148,7 +148,9 @@ jobs:
             node "$RUNNER_TEMP/pw/node_modules/playwright/cli.js" install chromium
           fi
       - if: runner.os == 'Linux'
-        run: node studio/tests/test_encounter.mjs
+        run: |
+          node studio/tests/test_encounter.mjs
+          node studio/tests/test_nearby.mjs
       - run: node studio/tests/portable_checks.mjs
       - if: runner.os == 'Linux'
         run: |
@@ -161,6 +163,9 @@ jobs:
           node studio/frontend/checks/v13-batch-import.cjs
           node studio/frontend/checks/v14-quotes.cjs
           node studio/frontend/checks/v14-intake.cjs
+          node studio/frontend/checks/v15-theme.cjs
+          node studio/frontend/checks/v15-nearby.cjs
+          node studio/frontend/checks/v15-nearby-photos.cjs
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux' && matrix.codec == 'base'
         with:
