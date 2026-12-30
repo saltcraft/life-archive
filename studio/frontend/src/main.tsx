@@ -7,7 +7,7 @@ import { HttpAdapter } from './api/httpAdapter'
 import {anchorEncounter,clueKey,emptyEncounter,encounterPool,findClue,photoKey,stepEncounter,syncEncounter,type Encounter} from './core/encounter'
 import { SilentStage } from './entrances/stage/SilentStage'
 import { openCover, turnPaper, useReducedMotionPreference } from './entrances/stage/paperMotion'
-import type { DiscoveryItem } from './entrances/types'
+import type { DiscoveryResource } from './entrances/types'
 import { Reader, fonts } from './reader/Reader'
 import { ReplyView } from './reply/ReplyView'
 import { readingTarget, usePage } from './core/navigation'
@@ -116,7 +116,8 @@ function Studio() {
   },[])
   const galleryReturn=useRef<GalleryPlace|null>(null)
   const [stageEdition,setStageEdition]=useState(0)
-  const [items, setItems] = useState<DiscoveryItem[]>([])
+  const [discovery,setDiscovery]=useState<DiscoveryResource>({revision:0,status:'pending',items:[]})
+  const discoveryRequest=useRef(0)
   const [session, setSession] = useState<Session>()
   const encounter=useRef<Encounter>(emptyEncounter())
   const pool=useRef(encounterPool([]))
@@ -167,7 +168,9 @@ function Studio() {
   const [settingsReady,setSettingsReady]=useState(false)
   const [settingsOpen,setSettingsOpen]=useState(false),[paletteReady,setPaletteReady]=useState(false)
   const settings = useRef<HTMLDialogElement>(null)
-  const [poolReady,setPoolReady]=useState(false)
+  const poolReady=discovery.revision===attempt && discovery.status==='ready'
+  const items=discovery.items
+  const discoveryError=discovery.revision===attempt && discovery.status==='error'?'本机工作区暂时无法读取。':''
   const focus = useRef({stage:'stage-clue'})
   const prev = useRef(page.kind),coverTurn=useRef(false)
   const reduced = useReducedMotionPreference()
@@ -198,11 +201,12 @@ function Studio() {
     load().catch(()=>{if(live)setMessage('本机工作区暂时无法读取。')})
     return ()=>{live=false}
   }, [attempt,prefsReady])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!session)return
-    let live=true
+    const request=++discoveryRequest.current
+    setDiscovery(prev=>({revision:attempt,status:'pending',items:prev.items}))
     api.discovery().then(clues=>{
-      if(!live)return
+      if(request!==discoveryRequest.current)return
       const nextPool=encounterPool(clues)
       const wanted=wantedClue.current && findClue(clues,wantedClue.current)
       const anchored=page.kind==='stage' && page.photoAnchor?photoKey(page.photoAnchor,page.setId):undefined
@@ -216,10 +220,12 @@ function Studio() {
       }
       pool.current=nextPool
       showEncounter(next)
-      setMessage(previous=>previous==='本机工作区暂时无法读取。'?'':previous)
-      setPoolReady(true);setItems(clues);wantedClue.current=undefined
-    }).catch(()=>{if(live)setMessage('本机工作区暂时无法读取。')})
-    return ()=>{live=false}
+      setDiscovery({revision:attempt,status:'ready',items:clues})
+      wantedClue.current=undefined
+    }).catch(()=>{
+      if(request===discoveryRequest.current)setDiscovery({revision:attempt,status:'error',items:[]})
+    })
+    return ()=>{++discoveryRequest.current}
   },[attempt,session])
   function changePrefs(change:Partial<ReadingPrefs>){
     if(!prefsReady||prefsWarning)return
@@ -346,7 +352,7 @@ function Studio() {
       wantedClue.current=undefined
       pool.current=encounterPool([])
       showEncounter(emptyEncounter())
-      setItems([]);setPoolReady(false);refreshPool();reset();setSettingsOpen(false)
+      setDiscovery({revision:attempt,status:'pending',items:[]});refreshPool();reset();setSettingsOpen(false)
       notify('已恢复虚构演练集 · 8 篇日记、9 张照片、1 个照片集')
     }catch{setMessage('重置未完成，请再次确认。')}
     finally{setBusy(false)}
@@ -382,9 +388,9 @@ function Studio() {
       firstQuoteGuide={needsGuide && count.value!==undefined?{label:count.value?'去挑选第一句':'收下第一篇日记',open:count.value?pick:collect}:undefined}
       onOpenPhoto={enterPhoto} onOpenLookup={()=>go('lookup')} reducedMotion={reduced}/> :
       session?.scope==='personal' && poolReady && !message ? (count.value!==undefined?<RestingCover count={count.value} read={()=>go('lookup')} collect={collect} pick={pick} photos={()=>open({kind:'albums',importOnOpen:true})}/>:<main className="stage"><p role="status">{count.error??<DelayedStatus>正在清点手稿…</DelayedStatus>}</p></main>) :
-      <main className="stage"><p role="status">{message || (poolReady && session?'暂无可偶遇的摘句或照片。':<DelayedStatus>正在打开工作区…</DelayedStatus>)} {message && <button onClick={() => setAttempt(n=>n+1)}>重试</button>}</p></main>}
+      <main className="stage"><p role="status">{message || discoveryError || (poolReady && session?'暂无可偶遇的摘句或照片。':<DelayedStatus>正在打开工作区…</DelayedStatus>)} {(message || discoveryError) && <button onClick={() => setAttempt(n=>n+1)}>重试</button>}</p></main>}
     </div>
-    <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key="lookup"><Lookup collect={collect} api={api} query={query} setQuery={setQuery} month={month} setMonth={setMonth} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
+    <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key="lookup"><Lookup discovery={discovery} retry={()=>refreshPool()} font={font} collect={collect} api={api} query={query} setQuery={setQuery} month={month} setMonth={setMonth} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
     {page.kind==='albums' && <RouteLayer key="albums"><PhotoGallery archiveChanged={archiveChanged} api={api} items={items} open={enterPhoto} returnPlace={galleryReturn}
       editing={session?.writable?{changed:refreshPool,notify,initialOpen:page.importOnOpen}:undefined}/></RouteLayer>}
     {page.kind==='photo' && <RouteLayer key="photo"><PhotoView key={page.visitId} api={api} page={page} replace={replace} read={readFrom}
@@ -405,7 +411,7 @@ function Studio() {
       backLabel={page.entry?'返回正文':'返回查阅'}/>}</AnimatePresence>
     {session?.scope==='fixture' && <div className={'fixture-label'+(import.meta.env.VITE_PORTABLE_DEMO==='1'?' is-portable':'')}>{import.meta.env.VITE_PORTABLE_DEMO==='1'?'虚构演示 · 仅存本地浏览器':'虚构测试资料'}</div>}
     {prefsWarning && !settingsOpen && page.kind==='stage' && <p className="notice" role="alert">{prefsWarning}</p>}
-    {message && items.length>0 && !settings.current?.open && <p className="notice" role="status">{message}</p>}
+    {(message || (page.kind!=='lookup' && discoveryError)) && currentItem && !settingsOpen && <p className="notice" role="status">{message || discoveryError}</p>}
     <PaperDialog dialogRef={settings} open={settingsOpen} className="settings-panel" title="阅读设置"
       onDismiss={()=>setSettingsOpen(false)} onClosed={()=>{askReset(false);setSettingsReady(false);setExportStatus('')}}>
       {settingsReady && <div key="settings-content">

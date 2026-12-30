@@ -1,11 +1,14 @@
-import {displayEntryTitle,displayEntryDate} from './core/displayDate'
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {PaperTabs,DelayedStatus} from './PaperControls'
+import {quoteGroups,quoteDateUtc8,type QuoteSort} from './core/quoteCatalog'
+import type {DiscoveryResource} from './entrances/types'
+import {storedEntryTitle,displayEntryTitle,displayEntryDate} from './core/displayDate'
+import {Fragment,useContext,useMemo,useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import type {DataAdapter} from './api/adapter'
 import type {Page,Exploration} from './core/navigation'
 import {PaperDialog} from './PaperDialog'
 import {NearbyPaper,invitations,type OpenPhoto} from './reader/NearbyPaper'
-import {parseMaterialDate} from './core/nearby'
-import {useResource} from './core/resource'
+import {parseCivilDate,parseMaterialDate} from './core/nearby'
+import {ArchiveRevision,useResource} from './core/resource'
 export {useResource,ArchiveRevision} from './core/resource'
 
 import {PaperSelect} from './PaperFields'
@@ -28,14 +31,52 @@ function monthOf(date?:string){
   const m=date?.match(/(\d{4})\D+(\d{1,2})/)
   return m?m[1]+'-'+m[2].padStart(2,'0'):'日期未详'
 }
-export function Lookup({collect,api,query,setQuery,month,setMonth,read,readOrphan}:{collect:()=>void;api:DataAdapter;query:string;setQuery:(s:string)=>void;
+const lookupTabs=['手稿','摘句'] as const
+const quoteSorts=[['entry_date','按原文日期'],['quoted_at','按摘录日期']] as const
+
+function DateDots({text}:{text:string}){
+  return <span className="date-text">{text.split(' · ').map((part,i)=>
+    <Fragment key={i}>{i>0 && <span className="date-sep">·</span>}{part}</Fragment>)}</span>
+}
+
+function QuoteList({discovery,retry,font,read}:{discovery:DiscoveryResource;retry:()=>void;font:number;read:(id:string,para?:string)=>void}){
+  const revision=useContext(ArchiveRevision)
+  const [sort,setSort]=useState<QuoteSort>('entry_date')
+  const ready=discovery.revision===revision && discovery.status==='ready'
+  const groups=useMemo(()=>ready?quoteGroups(discovery.items,sort):[],[ready,discovery.items,sort])
+  return <div className="quote-catalog">
+    <div className="quote-sort" role="group" aria-label="摘句顺序">{quoteSorts.map(([value,label])=>
+      <button key={value} aria-pressed={sort===value} onClick={()=>setSort(value)}>{label}</button>)}</div>
+    {sort==='quoted_at' && <small>摘录日期按北京时间归日</small>}
+    {discovery.revision!==revision || discovery.status==='pending'?<DelayedStatus>正在翻开摘句…</DelayedStatus>:
+      discovery.status==='error'?<p role="status">摘句暂时无法读取。 <button onClick={retry}>重试</button></p>:
+      groups.length===0?<p className="quote-empty">这里还没有摘句。</p>:groups.map(({label,rows})=>
+        <section key={label}><h2><DateDots text={label.replace(/^(\d{4})-(\d{2})$/,'$1 · $2')}/></h2>{rows.map(q=>{
+          const date=quoteDateUtc8(q.createdAt)
+          const original=parseCivilDate(q.entryDate,q.datePrecision)?displayEntryDate(q.entryDate,q.datePrecision):'日期未详'
+          return <button className="catalog-row" data-quote-id={q.quoteId} key={q.quoteId} onClick={()=>read(q.entryId,q.paraId)}>
+            <span className={'catalog-text font-'+font}>{q.quoteText}</span>
+            <span className="catalog-source">
+              原文记于 <DateDots text={original}/><span className="meta-sep" aria-hidden="true">·</span>
+              <span className={storedEntryTitle(q.entryTitle)?undefined:'untitled'}>{displayEntryTitle(q.entryTitle)}</span>
+              {date && <><span className="meta-sep" aria-hidden="true">·</span>摘于 <DateDots text={date.replaceAll('-',' · ')}/></>}
+            </span>
+          </button>
+        })}</section>)}
+  </div>
+}
+
+export function Lookup({collect,api,query,setQuery,month,setMonth,read,readOrphan,font,discovery,retry}:{font:number;discovery:DiscoveryResource;retry:()=>void;collect:()=>void;api:DataAdapter;query:string;setQuery:(s:string)=>void;
   month:string;setMonth:(s:string)=>void;readOrphan:(id:string)=>void;read:(id:string,para?:string)=>void}) {
+  const [tab,setTab]=useState<typeof lookupTabs[number]>('手稿')
+  const initialSearchFocus=useRef(true)
   const orphans=useResource(()=>api.orphans(),[])
   const list=useResource(()=>api.entries(),[])
   const hits=useResource(()=>query?api.search(query):Promise.resolve([]),[query])
   const entries=list.value??[]
   const months=[...new Set(entries.map(e=>monthOf(e.entry_date)))].sort((a,b)=>a==='日期未详'?1:b==='日期未详'?-1:b.replace('年','').localeCompare(a.replace('年','')))
-  return <Sheet title="查阅"><div className="work-fields"><label>原文字句<span className="lookup-input"><input autoFocus autoComplete="off" spellCheck={false} type="search" value={query} onChange={e=>setQuery(e.target.value)}/></span></label>
+  return <Sheet title="查阅"><PaperTabs label="查阅内容" options={lookupTabs} tab={tab} setTab={next=>{initialSearchFocus.current=false;setTab(next)}}>
+    {tab==='摘句'?<QuoteList discovery={discovery} retry={retry} read={read} font={font}/>:<><div className="work-fields"><label>原文字句<span className="lookup-input"><input autoFocus={initialSearchFocus.current} autoComplete="off" spellCheck={false} type="search" value={query} onChange={e=>setQuery(e.target.value)}/></span></label>
     <PaperSelect label="年月" value={month} change={setMonth} options={[['','全部年月'],...months.map(m=>[m,m] as const)]}/></div>
     {list.error || hits.error}
     {!list.pending && !list.error && !entries.length && !query && !month && <div className="empty-manuscripts"><p>档案里还没有手稿。</p><button onClick={collect}>收下第一篇日记</button></div>}
@@ -43,15 +84,15 @@ export function Lookup({collect,api,query,setQuery,month,setMonth,read,readOrpha
       const rows=entries.filter(e=>monthOf(e.entry_date)===m && (!query||hits.value?.some(h=>h.entry_id===e.entry_id)))
         .sort((a,b)=>(m==='日期未详'?0:(b.entry_date??'').localeCompare(a.entry_date??'')) || b.entry_id.localeCompare(a.entry_id))
       return rows.length>0 && <section key={m}><h2>{m}</h2>{rows.map(e=><article className="work-row" key={e.entry_id}>
-        <small>{displayEntryDate(e.entry_date,e.date_precision,'日期未详')} · {e.entry_id}</small><button onClick={()=>read(e.entry_id)}>{displayEntryTitle(e.title_raw)}</button>
+        <small>{displayEntryDate(e.entry_date,e.date_precision,'日期未详')} · {e.entry_id}</small><button className={storedEntryTitle(e.title_raw)?undefined:'untitled'} onClick={()=>read(e.entry_id)}>{displayEntryTitle(e.title_raw)}</button>
         {e.written_time_raw && <small>{e.written_time_raw}</small>}{e.backfill_note && <small>补录 · {e.backfill_note}</small>}
         {query && hits.value?.filter(h=>h.entry_id===e.entry_id).map(h=><button className="hit" key={h.para_id} onClick={()=>read(e.entry_id,h.para_id)}>第 {h.seq_no} 段　{h.text_raw}</button>)}
       </article>)}</section>
     })}
     {query && hits.value && !hits.value.some(h=>!month||entries.some(e=>e.entry_id===h.entry_id&&monthOf(e.entry_date)===month)) && <p>没有找到匹配的原段。</p>}
     {!month && !query && orphans.value?.length ? <section><h2>独立历史回应</h2>{orphans.value.map(r=><article key={r.response_id} className="work-row"><small>{r.response_id} · {r.note}</small><button onClick={()=>readOrphan(r.response_id)}>{r.title_raw}</button></article>)}</section>:null}
-    {orphans.error}
-  </Sheet>
+    {orphans.error}</>}
+  </PaperTabs></Sheet>
 }
 
 export function PhotoView({api,page,replace,read,paper,setPaper,nearbyEntry,openPhoto,lookup}:{

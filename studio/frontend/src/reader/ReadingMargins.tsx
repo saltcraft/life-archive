@@ -6,7 +6,7 @@ import type {DiscoveryItem} from '../entrances/types'
 type Pane = RefObject<HTMLElement|null>
 
 export function ReadingMargins({pane,entry,items,shown,interactive,allowQuiet,reduced,onReply}:{
-  pane:Pane; entry:Entry; items:DiscoveryItem[]; shown:boolean; interactive:boolean; allowQuiet:boolean; reduced:boolean; onReply?:()=>void
+  pane:Pane; entry:Entry; items:readonly DiscoveryItem[]; shown:boolean; interactive:boolean; allowQuiet:boolean; reduced:boolean; onReply?:()=>void
 }) {
   useLayoutEffect(()=>{
     const el=pane.current

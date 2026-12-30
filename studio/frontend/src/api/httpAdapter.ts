@@ -7,7 +7,7 @@ import type { Entry, EntrySummary, Reply, Session } from '../types/archive'
 
 type WireClue =
   | { kind: 'quote'; entry_id: string; quote_id: string; quote_text: string; entry_date: string; date_precision?:DatePrecision
-      para_id: string; char_start: number; char_end: number; created_at: string|null; entry_count: number; linked: boolean | number; weight_override?: number }
+      title_raw: string; seq_no: number; para_id: string; char_start: number; char_end: number; created_at: string|null; entry_count: number; linked: boolean | number; weight_override?: number }
   | { kind: 'photo'; photo_id: string; set_id: string | null; width: number; height: number; has_inner_margin: number; taken_date_raw: string | null }
 
 export class HttpAdapter implements DataAdapter {
@@ -123,6 +123,7 @@ export class HttpAdapter implements DataAdapter {
   async discovery(): Promise<DiscoveryItem[]> {
     const rows = await this.json<WireClue[]>('discovery')
     return rows.map(r=>r.kind==='quote'?{kind:'quote',quoteId:r.quote_id,entryId:r.entry_id,quoteText:r.quote_text,
+      entryTitle:r.title_raw,paraSeq:Number.isInteger(r.seq_no) && r.seq_no>0?r.seq_no:null,
       datePrecision:r.date_precision,entryDate:r.entry_date,paraId:r.para_id,charStart:r.char_start,charEnd:r.char_end,
       createdAt:r.created_at,entryCount:r.entry_count,linked:!!r.linked,weightOverride:r.weight_override}:
       {kind:'photo',photoId:r.photo_id,setId:r.set_id,width:r.width,height:r.height,

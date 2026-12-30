@@ -29,7 +29,7 @@ export function paragraphText(text: string) {
 
 export function Reader({gentle,id, api, covered, departing, font, target, returnFocus, paper, setPaper, read, openPhoto, lookup, remember, onReply, back, returnLabel, items, reduced, quoting}: {
   quoting?:Quoting
-  gentle:boolean; items:DiscoveryItem[]; reduced:boolean;
+  gentle:boolean; items:readonly DiscoveryItem[]; reduced:boolean;
   returnLabel?:string; id: string; api: DataAdapter; covered: boolean; departing: boolean; font: number; target?:ReadingMark; returnFocus?:string
   paper?:Exploration; setPaper:(paper?:Exploration)=>void; read:(id:string)=>void; openPhoto:OpenPhoto; lookup:()=>void
   remember: (mark: ReadingMark) => void; onReply: (id: string, focus: string) => void; back: () => void

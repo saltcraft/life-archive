@@ -2,7 +2,7 @@ import {blankEntry,entryDirty,type Intake,type ResponseDraft} from './core/intak
 import {paragraphText} from './reader/Reader'
 import {BatchImport} from './BatchImport'
 import {displayEntryDate,displayEntryTitle,entryLabel,storedEntryTitle} from './core/displayDate'
-import {useId,useRef,useState} from 'react'
+import {useRef,useState} from 'react'
 import {AnimatePresence,motion} from 'framer-motion'
 import {EntryDateField,FieldHint,invalidField,PaperSelect,useFieldError} from './PaperFields'
 import {QuoteWindow,type CollectedQuote,type EntryNavigation} from './QuoteWindow'
@@ -12,7 +12,7 @@ import {newId} from './core/newId'
 import type {DataAdapter,Queue,OnArchiveChange} from './api/adapter'
 import type {DiscoveryItem} from './entrances/types'
 import type {Entry} from './types/archive'
-import {PaperPills,PanelSwap,Disclosure} from './PaperControls'
+import {PaperTabs,PaperPills,PanelSwap,Disclosure} from './PaperControls'
 import {ActionConfirm,MoveOut} from './ArchiveTrash'
 import {Sheet,useResource} from './workspace'
 
@@ -22,7 +22,7 @@ type Save=(payload:Record<string,unknown>,confirmation?:string,key?:string)=>Pro
 const sections=[['提醒','提醒'],['收日记','收日记'],['按篇整理','按篇整理']] as const
 const reminders=['待摘句','未关联回应'] as const
 
-export function Curation({intake,font,api,items,changed,notify,initialSection='提醒'}:{intake:Intake;font:number;initialSection?:'提醒'|'收日记'|'按篇整理';api:DataAdapter;items:DiscoveryItem[];changed:OnArchiveChange;notify:(s:string)=>void}) {
+export function Curation({intake,font,api,items,changed,notify,initialSection='提醒'}:{intake:Intake;font:number;initialSection?:'提醒'|'收日记'|'按篇整理';api:DataAdapter;items:readonly DiscoveryItem[];changed:OnArchiveChange;notify:(s:string)=>void}) {
   const [selected,select]=useState(''), [message,say]=useState('')
   const [busy,setBusy]=useState(false), [section,setSection]=useState<string>(initialSection)
   const request=useRef({signature:'',key:'',busy:false})
@@ -68,26 +68,6 @@ export function Curation({intake,font,api,items,changed,notify,initialSection='�
 }
 type IntakeProps={intake:Intake;api:DataAdapter;font:number;notify:(message:string)=>void;changed:OnArchiveChange;organize:(id:string)=>void}
 const modes=['手写一篇','批量导入'] as const
-function PaperTabs<T extends string>({label,options,tab,setTab,children}:{
-  label:string;options:readonly [T,T];tab:T;setTab:(name:T)=>void;children:React.ReactNode
-}){
-  const prefix=useId()
-  return <>
-    <div className="intake-tabs" role="tablist" aria-label={label}>
-      {options.map((name,i)=><button key={name} type="button" role="tab" id={prefix+i} aria-selected={tab===name}
-        tabIndex={tab===name?0:-1} aria-controls={prefix+'panel'+i} onClick={()=>setTab(name)} onKeyDown={e=>{
-          if(e.altKey||e.ctrlKey||e.metaKey)return
-          const next=({ArrowRight:1-i,ArrowLeft:1-i,Home:0,End:1} as Record<string,number>)[e.key]
-          if(next===undefined)return
-          e.preventDefault();setTab(options[next]);document.getElementById(prefix+next)?.focus()
-        }}>{name}</button>)}
-    </div>
-    {options.map((name,i)=><div key={name} id={prefix+'panel'+i} role="tabpanel" aria-labelledby={prefix+i} hidden={name!==tab}>
-      {tab===name&&children}
-    </div>)}
-  </>
-}
-
 function IntakePanel(props:IntakeProps){
   const {tab,setTab}=props.intake
   return <PaperTabs label="收日记方式" options={modes} tab={tab} setTab={setTab}>
@@ -180,7 +160,7 @@ function Reminders({queue,edit,save}:{queue:Queue;edit:(id:string)=>void;save:Sa
     </Disclosure>}
   </PaperTabs>
 }
-function EntryTools({intake,entry,api,items,save,candidates,...navigation}:EntryNavigation & {intake:Intake;entry:Entry;api:DataAdapter;items:DiscoveryItem[];save:Save;candidates:Queue['candidates']}){
+function EntryTools({intake,entry,api,items,save,candidates,...navigation}:EntryNavigation & {intake:Intake;entry:Entry;api:DataAdapter;items:readonly DiscoveryItem[];save:Save;candidates:Queue['candidates']}){
   const rows=trimTrailingBlankParagraphs(entry.paragraphs)
   const [para,setPara]=useState(rows[0]?.para_id||'')
   const [photo,setPhoto]=useState(''),[placement,setPlacement]=useState('entry_level')

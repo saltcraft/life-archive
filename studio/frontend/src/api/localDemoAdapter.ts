@@ -207,13 +207,24 @@ export class LocalDemoAdapter implements DataAdapter {
   async album(id:string){return {...required(this.sets().find(a=>a.set_id===id)),items:this.members(id)}}
   async discovery(){
     const entries=this.diaries()
-    const quotes:DiscoveryItem[]=this.confirmed().map(q=>{
-      const entry=required(entries.find(e=>e.entry_id===q.entry_id))
-      return {kind:'quote',entryId:q.entry_id,quoteId:q.quote_id,
+    const byEntry=new Map(entries.map(entry=>[entry.entry_id,entry]))
+    const sequences=new Map<string,Map<string,number>>()
+    for(const p of this.state.paragraphs){
+      let paragraphs=sequences.get(p.entry_id)
+      if(!paragraphs)sequences.set(p.entry_id,paragraphs=new Map())
+      paragraphs.set(p.para_id,p.seq_no)
+    }
+    const quotes:DiscoveryItem[]=[]
+    for(const q of this.state.quotes){
+      const entry=byEntry.get(q.entry_id)
+      if(!entry || q.status!=='user_confirmed')continue
+      const seq=sequences.get(q.entry_id)?.get(q.para_id)
+      quotes.push({kind:'quote',entryId:q.entry_id,quoteId:q.quote_id,entryTitle:entry.title_raw,
+      paraSeq:seq!==undefined && Number.isInteger(seq) && seq>0?seq:null,
       paraId:q.para_id,quoteText:q.quote_text,charStart:q.char_start,charEnd:q.char_end,createdAt:q.created_at,
       entryCount:entries.length,weightOverride:q.weight_override??1,
-      linked:this.linked(q.entry_id).some(l=>l.link_status==='linked'),datePrecision:entry.date_precision,entryDate:entry.entry_date}
-    })
+      linked:this.linked(q.entry_id).some(l=>l.link_status==='linked'),datePrecision:entry.date_precision,entryDate:entry.entry_date})
+    }
     const photos:DiscoveryItem[]=this.prints().flatMap(p=>{
       const sets=this.state.photo_set_items.filter(m=>m.photo_id===p.photo_id && this.active('photo_set',m.set_id)).map(m=>m.set_id)
       return (sets.length?sets:[null]).map(setId=>({kind:'photo' as const,photoId:p.photo_id,setId,width:p.width,height:p.height,

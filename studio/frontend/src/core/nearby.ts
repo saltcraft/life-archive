@@ -20,12 +20,14 @@ export function rawDate(item:Anchor){
 // Only complete civil dates have ordinals. Month and year never acquire a
 // synthetic first day. The calendar is proleptic Gregorian, without a timezone.
 export function parseMaterialDate(entry:Anchor):CalendarDate|undefined{
-  const text=rawDate(entry)
+  return parseCivilDate(rawDate(entry),entry.date_precision)
+}
+
+export function parseCivilDate(text:string|null|undefined,precision?:DatePrecision):CalendarDate|undefined{
   if(typeof text!=='string')return
   const match=/^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[ \t]*(?:（[^（）\r\n]*）|\([^()\r\n]*\)))?)?)?$/u.exec(text)
   if(!match)return
   const year=Number(match[1]),month=Number(match[2]),day=Number(match[3])
-  const precision=entry.date_precision
   if(!year)return
   if(precision==='year' && !match[2])return {precision,year}
   if(!(month>=1 && month<=12))return

@@ -103,7 +103,7 @@ function AlbumCard({album,members,byId,manage,expanded,toggle,ready,api,open}:{
 }
 
 export function PhotoGallery({api,items,open,returnPlace,editing,archiveChanged}:{
-  api:DataAdapter;items:DiscoveryItem[];open:OpenPhoto;returnPlace:RefObject<GalleryPlace|null>;
+  api:DataAdapter;items:readonly DiscoveryItem[];open:OpenPhoto;returnPlace:RefObject<GalleryPlace|null>;
   archiveChanged:(op:ArchiveOperation)=>void;editing?:Omit<ImportProps,'api'>
 }) {
   const albums=useResource(()=>api.albums(),[])

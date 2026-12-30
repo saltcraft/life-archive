@@ -21,7 +21,7 @@ function selected(pane:HTMLElement,entry:Entry){
 }
 
 export function ReaderQuote({pane,entry,items,api,reduced,changed,notify}:Quoting & {
-  pane:RefObject<HTMLElement|null>;entry:Entry;items:DiscoveryItem[];api:DataAdapter;reduced:boolean
+  pane:RefObject<HTMLElement|null>;entry:Entry;items:readonly DiscoveryItem[];api:DataAdapter;reduced:boolean
 }){
   const button=useRef<HTMLButtonElement>(null),writing=useRef(false)
   const [pick,setPick]=useState<Pick>(),[busy,setBusy]=useState(false)

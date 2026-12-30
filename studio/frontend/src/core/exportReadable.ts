@@ -4,14 +4,11 @@ import {downloadFile,type ArchiveKind} from '../api/adapter'
 import type {Block} from '../types/archive'
 import {storeZip} from './zip'
 
+import {quoteDateUtc8} from './quoteCatalog'
+
 function quoteDate(value?:string){
-  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d\d:[0-5]\d)$/.test(value))return ''
-  // Date.parse normalizes impossible dates such as February 30. Reject them.
-  const day=value.slice(0,10),midnight=new Date(day+'T00:00:00Z')
-  const instant=Date.parse(value)
-  if(day.startsWith('0000')||!Number.isFinite(instant)||midnight.toISOString().slice(0,10)!==day)return ''
-  const local=new Date(instant+8*3600000)
-  return local.getUTCFullYear()>=1 && local.getUTCFullYear()<=9999?' · 摘于 '+local.toISOString().slice(0,10):''
+  const date=quoteDateUtc8(value)
+  return date?' · 摘于 '+date:''
 }
 
 const sha256Constants = new Uint32Array([

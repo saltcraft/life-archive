@@ -5,6 +5,26 @@ import {useReducedMotionPreference} from './entrances/stage/paperMotion'
 import {PAPER_EASE as ease,EXIT_EASE,TACTILE_SPRING as spring} from './motion/motionTokens'
 const glide={duration:.22,ease}
 
+export function PaperTabs<T extends string>({label,options,tab,setTab,children}:{
+  label:string;options:readonly [T,T];tab:T;setTab:(name:T)=>void;children:ReactNode
+}){
+  const prefix=useId()
+  return <>
+    <div className="intake-tabs" role="tablist" aria-label={label}>
+      {options.map((name,i)=><button key={name} type="button" role="tab" id={prefix+i} aria-selected={tab===name}
+        tabIndex={tab===name?0:-1} aria-controls={prefix+'panel'+i} onClick={()=>setTab(name)} onKeyDown={e=>{
+          if(e.altKey||e.ctrlKey||e.metaKey)return
+          const next=({ArrowRight:1-i,ArrowLeft:1-i,Home:0,End:1} as Record<string,number>)[e.key]
+          if(next===undefined)return
+          e.preventDefault();setTab(options[next]);document.getElementById(prefix+next)?.focus()
+        }}>{name}</button>)}
+    </div>
+    {options.map((name,i)=><div key={name} id={prefix+'panel'+i} role="tabpanel" aria-labelledby={prefix+i} hidden={name!==tab}>
+      {tab===name&&children}
+    </div>)}
+  </>
+}
+
 export function DelayedStatus({children}:{children:ReactNode}){
   const [visible,setVisible]=useState(false)
   useEffect(()=>{const timer=setTimeout(()=>setVisible(true),150);return ()=>clearTimeout(timer)},[])

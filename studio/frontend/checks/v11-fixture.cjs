@@ -257,8 +257,20 @@ async function exercise(browser,url,size,reduced,probe){
     const form=page.locator('form').filter({has:page.locator('[name=body]')})
     const input=form.locator('[name=date]')
     await input.fill('2026-02-31');assert.equal(await input.evaluate(n=>n.checkValidity()),false)
-    await btn('打开篇目日期日历').click();await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter')
-    assert.match(await input.inputValue(),/^\d{4}-\d{2}-\d{2}$/)
+    await btn('打开篇目日期日历').click()
+    const focusedDay=form.locator('.calendar-grid button[tabindex="0"]:focus')
+    const initialDay=await focusedDay.getAttribute('aria-label')
+    await page.keyboard.press('ArrowRight')
+    // The picker moves keyboard focus on the next animation frame.
+    await until(old=>{
+      const day=document.querySelector('.calendar-grid button[tabindex="0"]:focus')
+      return day && day.getAttribute('aria-label')!==old
+    },initialDay)
+    const chosenDay=await focusedDay.getAttribute('aria-label')
+    await page.keyboard.press('Enter')
+    await until(day=>document.querySelector('[name=date]').value===day &&
+      document.querySelector('.date-line button').getAttribute('aria-expanded')==='false',chosenDay)
+    assert.equal(await input.inputValue(),chosenDay)
     await btn('打开篇目日期日历').click();await btn('清除').click();assert.equal(await input.evaluate(n=>n.checkValidity()),false)
     await btn('打开篇目日期日历').click()
     await page.getByRole('spinbutton',{name:'年份'}).fill('2024')

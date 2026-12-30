@@ -67,6 +67,11 @@ class ReaderQuotes(unittest.TestCase):
         self.write("unicode", 5, 17)
         q, = self.quotes()
         self.assertEqual((q.get("char_start"), q["char_end"], q["quote_text"]), (5,17,"e\u0301————————回声"))
+        self.assertEqual((q["title_raw"], q["seq_no"]), ("虚构测试资料", 1))
+        first = json.loads(invoke(self.app, "discovery")[2])
+        self.assertEqual(first, json.loads(invoke(self.app, "discovery")[2]))
+        ids = [row["quote_id"] for row in first if row["kind"] == "quote"]
+        self.assertEqual(ids, sorted(ids))
         self.assertEqual(datetime.fromisoformat(q["created_at"]).utcoffset(), timedelta())
         for stamp, suffix in [("2030-02-28T15:59:59.999999+00:00", " · 摘于 2030-02-28"),
                               ("2030-02-28T16:00:00Z", " · 摘于 2030-03-01"),

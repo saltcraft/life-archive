@@ -175,12 +175,13 @@ def fixture_get(c, path, args, root):
         return random_pool.simulate(c,value("mode","equal_entry"),int(value("seed","24")))
     if path == "discovery":
         quotes = db.rows(c,"""SELECT q.quote_id,q.entry_id,q.quote_text,q.para_id,q.char_start,q.char_end,q.created_at,
-                              e.entry_date,e.date_precision,
+                              e.entry_date,e.date_precision,e.title_raw,p.seq_no,
                               coalesce(q.weight_override, 1) AS weight_override,
                               (SELECT count(*) FROM entries WHERE deleted_at IS NULL) AS entry_count,
                               EXISTS(SELECT 1 FROM entry_ai_links l WHERE l.entry_id=q.entry_id
                                      AND l.link_status='linked' AND l.response_id IS NOT NULL) AS linked,
                               'quote' AS kind FROM quotes q JOIN entries e USING(entry_id)
+                              JOIN paragraphs p ON p.entry_id=q.entry_id AND p.para_id=q.para_id
                               WHERE e.deleted_at IS NULL AND q.status='user_confirmed' ORDER BY q.quote_id""")
         photos = db.rows(c,"""SELECT p.photo_id,i.set_id,p.width,p.height,p.derived_ops_json,p.has_inner_margin,p.taken_date_raw,'photo' AS kind
                               FROM photos p LEFT JOIN (SELECT photo_id,set_id FROM photo_set_items JOIN photo_sets USING(set_id)

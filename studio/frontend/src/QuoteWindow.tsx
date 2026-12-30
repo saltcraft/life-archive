@@ -16,7 +16,7 @@ type Interval=[number,number,string[]]
 const empty:Interval[]=[]
 const preview=(s:string,n:number)=>Array.from(s).slice(0,n).join('')
 
-function highlights(entry:Entry,items:DiscoveryItem[]){
+function highlights(entry:Entry,items:readonly DiscoveryItem[]){
   const ranges=new Map<string,Interval[]>()
   const paragraphs=new Map(entry.paragraphs.map(p=>[p.para_id,Array.from(p.text_raw)]))
   for(const q of items){
@@ -49,7 +49,7 @@ const Line=memo(function Line({p,n,ranges}:{p:Paragraph;n:number;ranges:Interval
 function body(node:Node){return (node instanceof Element?node:node.parentElement)?.closest<HTMLElement>('[data-para-body]')}
 type Neighbour=import('./types/archive').EntrySummary
 export type EntryNavigation={prevEntry?:Neighbour;nextEntry?:Neighbour;switchEntry:(id:string)=>void}
-export function QuoteWindow({entry,items,para,activate,confirm,remove,prevEntry,nextEntry,switchEntry}:EntryNavigation & {entry:Entry;items:DiscoveryItem[];para:string;activate:(id:string)=>void;
+export function QuoteWindow({entry,items,para,activate,confirm,remove,prevEntry,nextEntry,switchEntry}:EntryNavigation & {entry:Entry;items:readonly DiscoveryItem[];para:string;activate:(id:string)=>void;
   remove:(q:CollectedQuote)=>void;confirm:(s:Slice,n:number)=>Promise<string|undefined>}){
   const view=useRef<HTMLDivElement>(null),bar=useRef<HTMLDivElement>(null),pulse=useRef<Animation|null>(null)
   const marks=useMemo(()=>highlights(entry,items),[entry,items])
