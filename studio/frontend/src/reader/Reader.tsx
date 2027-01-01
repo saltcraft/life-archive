@@ -27,8 +27,8 @@ export function paragraphText(text: string) {
     : part || null)
 }
 
-export function Reader({gentle,id, api, covered, departing, font, target, returnFocus, paper, setPaper, read, openPhoto, lookup, remember, onReply, back, returnLabel, items, reduced, quoting}: {
-  quoting?:Quoting
+export function Reader({gentle,id, api, covered, departing, font, target, arrivalPara, overlay, returnFocus, paper, setPaper, read, openPhoto, lookup, remember, onReply, back, returnLabel, items, reduced, quoting}: {
+  arrivalPara?:string; overlay:boolean; quoting?:Quoting
   gentle:boolean; items:readonly DiscoveryItem[]; reduced:boolean;
   returnLabel?:string; id: string; api: DataAdapter; covered: boolean; departing: boolean; font: number; target?:ReadingMark; returnFocus?:string
   paper?:Exploration; setPaper:(paper?:Exploration)=>void; read:(id:string)=>void; openPhoto:OpenPhoto; lookup:()=>void
@@ -38,6 +38,7 @@ export function Reader({gentle,id, api, covered, departing, font, target, return
   const pane = useRef<HTMLElement>(null), bar = useRef<HTMLDivElement>(null)
   const [entry,setEntry] = useState<Entry>(), [failed,setFailed] = useState(false), [attempt,retry] = useState(0)
   const moved=useRef(false), trigger=useRef<HTMLButtonElement>(null)
+  const played=useRef(false), pulse=useRef<Animation|null>(null)
   const precision=entry && parseEntryDate(entry)?.precision
   const visibleReader=present && !covered && !departing
   const exploring=!!paper && visibleReader
@@ -50,8 +51,36 @@ export function Reader({gentle,id, api, covered, departing, font, target, return
     api.entry(id).then(e => {if (alive) setEntry(e)}).catch(() => {if (alive) setFailed(true)})
     return () => {alive=false}
   }, [api,id,attempt])
-  useLayoutEffect(() => {
+  useLayoutEffect(()=>{
     if(!visibleReader){moved.current=false;return}
+    const events=new AbortController()
+    const options={capture:true,passive:true,signal:events.signal}
+    function interrupt(event:Event){
+      if(event instanceof KeyboardEvent && !['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(event.key))return
+      const editable='input,textarea,select,[contenteditable]:not([contenteditable=false])'
+      if(document.querySelector('dialog[open]') || document.activeElement?.closest(editable) ||
+        (event.target instanceof Element && event.target.closest(editable)))return
+      moved.current=true
+      pulse.current?.cancel()
+    }
+    // Window capture includes the loading sheet and gestures outside its bounds.
+    for(const name of ['wheel','touchmove','pointerdown','keydown']){
+      window.addEventListener(name,interrupt,options)
+      pane.current?.addEventListener(name,interrupt,options)
+    }
+    return ()=>events.abort()
+  },[visibleReader])
+  useLayoutEffect(()=>{
+    if(!visibleReader || overlay || !entry || !arrivalPara || moved.current || played.current)return
+    const paragraph=pane.current?.querySelector<HTMLElement>('p[data-para]#'+CSS.escape(arrivalPara))
+    if(!paragraph)return
+    played.current=true
+    if(reduced)return
+    pulse.current=paragraph.animate([{backgroundColor:'var(--selected)'},{backgroundColor:'transparent'}],{duration:750})
+    return ()=>pulse.current?.cancel()
+  },[entry,visibleReader,overlay,arrivalPara,reduced])
+  useLayoutEffect(() => {
+    if(!visibleReader)return
     const el=pane.current
     if(!entry || !el)return
     const destination=target
@@ -61,8 +90,8 @@ export function Reader({gentle,id, api, covered, departing, font, target, return
       else el!.scrollTop=0
     }
     locate()
-    if(returnFocus)el.querySelector<HTMLElement>('#'+CSS.escape(returnFocus))?.focus({preventScroll:true})
-    else if(!paper)el.focus({preventScroll:true})
+    if(!moved.current && returnFocus)el.querySelector<HTMLElement>('#'+CSS.escape(returnFocus))?.focus({preventScroll:true})
+    else if(!moved.current && !paper)el.focus({preventScroll:true})
     const progress = () => {
       if (bar.current) bar.current.style.transform = 'scaleX('+el.scrollTop/Math.max(1,el.scrollHeight-el.clientHeight)+')'
     }
@@ -89,8 +118,7 @@ export function Reader({gentle,id, api, covered, departing, font, target, return
     exit={{opacity:0,transition:reduced||departing?{duration:0}:exitPaper}} transition={reduced?{duration:0}:enterPaper}
     data-leaving={!present || undefined} data-gentle={gentle || undefined} id={present?'reader':undefined} ref={pane} tabIndex={-1} className={'reading-pane font-'+font}
     inert={!present || covered || departing} aria-hidden={!present || covered || departing} style={{visibility:covered?'hidden':undefined}}
-    onKeyDown={e=>{if(['ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' '].includes(e.key))moved.current=true}}
-    onScroll={record} onPointerDown={()=>{moved.current=true}} onWheel={() => {moved.current=true}} onTouchMove={() => {moved.current=true}}>
+    onScroll={record}>
     {entry && <ReadingMargins pane={pane} entry={entry} items={items} shown={visibleReader} interactive={visibleReader && !displayedPaper} allowQuiet={visibleReader && !displayedPaper} reduced={reduced} onReply={link ? ()=>{record();onReply(link,'reply-spine')} : undefined}/>}
     <div ref={bar} className="progress" aria-hidden="true"/>
     {entry && quoting && visibleReader && !displayedPaper &&

@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import type {Radius} from './nearby'
+import type {QuoteSort} from './quoteCatalog'
 import {newId} from './newId'
 
 export type Desk = 'lookup' | 'albums' | 'curate'
@@ -7,8 +8,30 @@ type Route = {kind:'stage'; photoAnchor?:string; setId?:string|null} | {kind:Des
 
 export type Page=Route & {visitId?:string;parentVisitId?:string}
 export type Exploration={radius:Radius;scroll:number;focus?:string;monthOpen?:boolean}
-type Visit={page:Page;mark?:ReadingMark;paper?:Exploration;replyTrigger?:string}
-type Arrival={visit:Visit;returning:boolean;focus?:string}
+export interface LookupState {
+  mode:'entries'|'quotes'
+  sort:QuoteSort
+  query:string
+  month:string
+  scroll:number
+  focusKey?:string
+  anchorKey?:string
+  anchorOffset?:number
+  groupKey?:string
+}
+
+// IDs come from imports as well as generated fixtures. Delimit encoded parts.
+export function lookupEntryKey(entry:string){
+  return 'entry/'+encodeURIComponent(entry)+'/'
+}
+function newVisit(page:Page,replyTrigger?:string):Visit {
+  if(page.kind==='lookup')return {page:{...page,visitId:newId()},lookup:{
+    mode:'entries',sort:'entry_date',query:'',month:'',scroll:0
+  }}
+  return {page,replyTrigger}
+}
+type Visit={page:Page;lookup?:LookupState;mark?:ReadingMark;paper?:Exploration;replyTrigger?:string}
+type Arrival={arrivalId:number;visit:Visit;returning:boolean;focus?:string}
 
 export function readingTarget(returning:boolean,resume:boolean,mark?:ReadingMark,para?:string):ReadingMark|undefined{
   if(returning)return resume?mark:undefined
@@ -18,17 +41,24 @@ export function readingTarget(returning:boolean,resume:boolean,mark?:ReadingMark
 // Only the stack owns reading state. Native history stores addresses, never
 // cache contents. A new document or fixture generation starts at the cover.
 export function usePage(root:RefObject<HTMLElement|null>) {
-  const [arrival,arrive]=useState<Arrival>(()=>({visit:{page:{kind:'stage'}},returning:false}))
+  const [arrival,arrive]=useState<Arrival>(()=>({arrivalId:0,visit:{page:{kind:'stage'}},returning:false}))
+  const sequence=useRef(0)
+  function land(visit:Visit,returning:boolean,focus?:string){
+    arrive({arrivalId:++sequence.current,visit,returning,focus})
+  }
   const {visit}=arrival, page=visit.page
   const [initialEpoch]=useState(newId)
   const epoch=useRef(initialEpoch)
   const stack=useRef<(Visit|undefined)[]>([visit])
   const cursor=useRef(0),memoryOnly=useRef(false),keyboardHistory=useRef(false)
   const current=()=>stack.current[cursor.current]!
+  // A navigation can run before the browser dispatches the final scroll event.
+  const flushLookup=useRef<(()=>void)|null>(null)
   function writeNative(method:'pushState'|'replaceState'){
     if(memoryOnly.current)return
     const route=current().page
-    const laPage=route.kind==='entry'?{kind:route.kind,entry:route.entry,via:route.via,visitId:route.visitId}:route
+    const laPage=route.kind==='lookup'?{kind:'lookup',visitId:route.visitId}:
+      route.kind==='entry'?{kind:route.kind,entry:route.entry,via:route.via,visitId:route.visitId}:route
     try{history[method]({laPage,laEpoch:epoch.current,laPosition:cursor.current},'')}
     catch{memoryOnly.current=true}
   }
@@ -42,13 +72,14 @@ export function usePage(root:RefObject<HTMLElement|null>) {
     return true
   }
   function restoreVisit(pos:number){
+    flushLookup.current?.()
     const previous=current(), next=stack.current[pos]!
     const focus=previous.page.kind==='reply' && previous.page.parentVisitId===next.page.visitId
       ?previous.replyTrigger:undefined
     cursor.current=pos
-    // An archived album may have invalidated this photo visit's original set.
-    if(next.page.kind==='photo')writeNative('replaceState')
-    arrive({visit:next,returning:true,focus})
+    // Republish the current photo set or the lookup address from memory.
+    if(next.page.kind==='photo' || next.page.kind==='lookup')writeNative('replaceState')
+    land(next,true,focus)
   }
   function validPosition(pos:number,direction:number){
     while(pos>=0 && pos<stack.current.length && !stack.current[pos])pos+=direction
@@ -63,6 +94,10 @@ export function usePage(root:RefObject<HTMLElement|null>) {
     }
     restoreVisit(pos)
   }
+  function saveLookup(visitId:string,patch:Partial<LookupState>){
+    const node=stack.current.find(node=>node?.page.visitId===visitId)
+    if(node?.lookup)Object.assign(node.lookup,patch)
+  }
   function markVisibility(kind:string,id:string,visible:boolean){
     if(visible)return
     // Leave a hole at the native index. Restoring the material later cannot
@@ -70,6 +105,11 @@ export function usePage(root:RefObject<HTMLElement|null>) {
     for(const [i,node] of stack.current.entries()){
       if(!node)continue
       const p=node.page
+      if(kind==='entry' && node.lookup){
+        const prefix=lookupEntryKey(id)
+        if(node.lookup.focusKey?.startsWith(prefix))delete node.lookup.focusKey
+        if(node.lookup.anchorKey?.startsWith(prefix))delete node.lookup.anchorKey
+      }
       if((kind==='entry' && (p.kind==='entry'||p.kind==='reply') && p.entry===id) ||
         (kind==='photo' && p.kind==='photo' && p.photo===id)){
         stack.current[i]=undefined
@@ -144,26 +184,34 @@ export function usePage(root:RefObject<HTMLElement|null>) {
     step(-1)
   },[root])
   function open(route:Route,replyTrigger?:string){
+    flushLookup.current?.()
     const page:Page={...route}
     if(page.kind==='entry'||page.kind==='reply'||page.kind==='photo')page.visitId=newId()
     if((page.kind==='reply' && page.entry) || ((page.kind==='photo'||page.kind==='entry') && page.via==='nearby'))
       page.parentVisitId=current().page.visitId
-    const next={page,replyTrigger}
+    const next=newVisit(page,replyTrigger)
     stack.current.splice(cursor.current+1,Infinity,next)
     cursor.current++
     writeNative('pushState')
-    arrive({visit:next,returning:false})
+    land(next,false)
   }
   function replace(page:Page){
-    const next={page}
+    flushLookup.current?.()
+    const next=newVisit(page)
     stack.current[cursor.current]=next
     writeNative('replaceState')
-    arrive({visit:next,returning:false})
+    land(next,false)
   }
-  function reset(){epoch.current=newId();stack.current=[];cursor.current=0;replace({kind:'stage'})}
+  function reset(){
+    flushLookup.current=null
+    epoch.current=newId()
+    stack.current=[]
+    cursor.current=0
+    replace({kind:'stage'})
+  }
   function forgetMarks(){for(const node of stack.current)if(node)node.mark=undefined}
   const parent=page.kind==='reply'?stack.current[cursor.current-1]:undefined
-  return {page,open,replace,reset,back,markVisibility,forgetMarks,visit,parent,setPaper,
+  return {page,open,replace,reset,back,saveLookup,flushLookup,arrivalId:arrival.arrivalId,markVisibility,forgetMarks,visit,parent,setPaper,
     returning:arrival.returning,returnFocus:arrival.focus}
 }
 
@@ -181,7 +229,7 @@ export function capture(pane: HTMLElement): ReadingMark {
   return {para: anchor?.id ?? '', offset: anchor ? anchor.getBoundingClientRect().top-top : 0, scroll: pane.scrollTop}
 }
 export function restore(pane: HTMLElement, mark: ReadingMark) {
-  const anchor = mark.para?pane.querySelector<HTMLElement>('#'+CSS.escape(mark.para)):null
+  const anchor = mark.para?pane.querySelector<HTMLElement>('[data-para]#'+CSS.escape(mark.para)):null
   if (anchor && pane.contains(anchor)) pane.scrollTop += anchor.getBoundingClientRect().top - readingTop(pane) - mark.offset
   else pane.scrollTop = mark.scroll
 }

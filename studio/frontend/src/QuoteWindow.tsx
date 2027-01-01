@@ -67,7 +67,7 @@ export function QuoteWindow({entry,items,para,activate,confirm,remove,prevEntry,
     setPicked([]);document.getSelection()?.removeAllRanges();activate(row.para_id)
     pane.scrollTo({top:pane.scrollTop+el.getBoundingClientRect().top-pane.getBoundingClientRect().top-12,behavior:reduced?'instant':'smooth'})
     pulse.current?.cancel()
-    if(!reduced)pulse.current=el.animate([{backgroundColor:'#dce7d9'},{backgroundColor:'transparent'}],{duration:600})
+    if(!reduced)pulse.current=el.animate([{backgroundColor:'var(--selected)'},{backgroundColor:'transparent'}],{duration:600})
   },[rows,activate,reduced])
   useEffect(()=>{
     const node=bar.current

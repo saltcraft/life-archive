@@ -91,6 +91,7 @@
 .folio-current {position:relative;width:2.4ch;min-width:2.4ch;font-variant-numeric:tabular-nums}
 .viewer-folio {white-space:nowrap;font-variant-numeric:tabular-nums}
 .work-column {animation:desk-arrival .2s var(--ease-paper)}
+.work-sheet[data-returning]>.work-column {animation:none}
 .reply-pane,.mounted-photo {animation:none}
 .reading-pane[data-gentle] .reader-edge {transform-origin:top;animation:edge-arrival .22s var(--ease-paper)}
 @keyframes edge-arrival {from{transform:scaleY(.2)}}

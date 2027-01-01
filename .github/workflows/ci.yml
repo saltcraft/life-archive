@@ -158,6 +158,7 @@ jobs:
             TZ="$zone" node studio/tests/test_quote_catalog.mjs
           done
       - run: node studio/frontend/checks/v16-quotes-lookup.cjs
+      - run: node studio/frontend/checks/v16-lookup-return.cjs
       - run: node studio/tests/portable_checks.mjs
       - if: runner.os == 'Linux'
         run: |

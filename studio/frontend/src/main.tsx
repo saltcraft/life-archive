@@ -93,7 +93,7 @@ function RestingCover({count,read,collect,photos,pick}:{count:number;read:()=>vo
 function Studio() {
   const intake=useIntake()
   const studio = useRef<HTMLDivElement>(null)
-  const {page, open, replace, reset, back, markVisibility, forgetMarks, visit, parent, setPaper, returning, returnFocus} = usePage(studio)
+  const {page, open, replace, reset, back, markVisibility, forgetMarks, visit, parent, setPaper, returning, returnFocus, arrivalId, saveLookup, flushLookup} = usePage(studio)
   const captionTone = page.kind==='stage' ? 'stage' : page.kind==='reply' ? 'reply' : 'paper'
   useEffect(()=>{
     const shortcut = (event: KeyboardEvent) => {
@@ -164,7 +164,7 @@ function Studio() {
   const wantedClue=useRef<string|undefined>(undefined)
   const [busy,setBusy] = useState(false), [attempt, setAttempt] = useState(0)
   const [retainedEntry, setRetainedEntry] = useState<typeof visit | null>(null)
-  const [query,setQuery]=useState(''),[month,setMonth]=useState(''),[quick,setQuick]=useState(false)
+  const [quick,setQuick]=useState(false)
   const [settingsReady,setSettingsReady]=useState(false)
   const [settingsOpen,setSettingsOpen]=useState(false),[paletteReady,setPaletteReady]=useState(false)
   const settings = useRef<HTMLDialogElement>(null)
@@ -346,7 +346,7 @@ function Studio() {
     try{
       await api.resetFixture()
       intake.clear()
-      setRetainedEntry(null);setQuery('');setMonth('')
+      setRetainedEntry(null)
       setStageEdition(n=>n+1)
       firstDraw.current=true
       wantedClue.current=undefined
@@ -390,7 +390,8 @@ function Studio() {
       session?.scope==='personal' && poolReady && !message ? (count.value!==undefined?<RestingCover count={count.value} read={()=>go('lookup')} collect={collect} pick={pick} photos={()=>open({kind:'albums',importOnOpen:true})}/>:<main className="stage"><p role="status">{count.error??<DelayedStatus>正在清点手稿…</DelayedStatus>}</p></main>) :
       <main className="stage"><p role="status">{message || discoveryError || (poolReady && session?'暂无可偶遇的摘句或照片。':<DelayedStatus>正在打开工作区…</DelayedStatus>)} {(message || discoveryError) && <button onClick={() => setAttempt(n=>n+1)}>重试</button>}</p></main>}
     </div>
-    <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key="lookup"><Lookup discovery={discovery} retry={()=>refreshPool()} font={font} collect={collect} api={api} query={query} setQuery={setQuery} month={month} setMonth={setMonth} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
+    <AnimatePresence initial={false}>{page.kind==='lookup' && <RouteLayer key={page.visitId}><Lookup key={page.visitId} state={visit.lookup!} arrivalId={arrivalId} returning={returning}
+      flushLookup={flushLookup} save={patch=>saveLookup(page.visitId!,patch)} discovery={discovery} retry={()=>refreshPool()} font={font} collect={collect} api={api} read={readFrom} readOrphan={reply=>open({kind:'reply',reply})}/></RouteLayer>}
     {page.kind==='albums' && <RouteLayer key="albums"><PhotoGallery archiveChanged={archiveChanged} api={api} items={items} open={enterPhoto} returnPlace={galleryReturn}
       editing={session?.writable?{changed:refreshPool,notify,initialOpen:page.importOnOpen}:undefined}/></RouteLayer>}
     {page.kind==='photo' && <RouteLayer key="photo"><PhotoView key={page.visitId} api={api} page={page} replace={replace} read={readFrom}
@@ -401,6 +402,7 @@ function Studio() {
     <AnimatePresence>{reading && article && <Reader gentle={!!article.via} items={items} reduced={reduced}
       key={article.visitId} returnLabel={innerReturn} api={api} id={article.entry} font={font}
       covered={page.kind==='reply'} departing={!backstage}
+      arrivalPara={!returning?article.para:undefined} overlay={settingsOpen||quick||!!reading.paper}
       target={readingTarget(returning,resume,reading.mark,article.para)} returnFocus={returnFocus}
       paper={reading.paper} setPaper={setPaper} read={nearbyEntry} openPhoto={nearbyPhoto} lookup={()=>go('lookup')}
       quoting={session?.writable===true?{changed:refreshAfterQuote,notify}:undefined}
