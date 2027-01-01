@@ -1,4 +1,4 @@
-[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.5.1`
+[简体中文](README.md) · [English](README.en.md) · **[Live Demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.6.0`
 
 # Life Archive
 
@@ -26,6 +26,7 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 ## Reading and organizing
 
 - **Quiet stage and magnetic page turns**: Weighted discovery brings selected passages and photographs to the cover, with a date beneath each passage. Move forward to discover a new clue and back to retrace your route, or look up entries by month and original wording.
+- **Find a passage and return to the list.** In 查阅, browse confirmed passages by entry date or by the date you saved them. Open a passage at its original paragraph, then return to the same filters, sort order and place in the list.
 - **Uncluttered reading:** Stay still for 7 seconds or press `F` to fade chrome into the margins; resume your paragraph when stepping briefly between an entry and its historical response. Long runs of em dashes in the original text sit on a line of their own.
 - **Paper color.** Choose warm paper (the default), dark paper, or the system setting. Photos keep their original colors.
 - **Explore nearby dates.** Open 看看那几天 at the end of a dated entry. The centered card lets you switch between 7 and 30 days on either side. Items dated only to the same month appear in a collapsed section. Open an independent photo from the card or explore nearby material from the photo itself. Returning restores your place.
@@ -40,14 +41,14 @@ To stay calm and maintainable over years, Life Archive deliberately does **not**
 
 ### A · Try the fictional demo (no install, Chinese-language UI)
 
-Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.5.1.html`](https://github.com/saltcraft/life-archive/releases/download/v1.5.1/life-archive-demo-v1.5.1.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.1) and double-click it offline.
+Open the [GitHub Pages demo (Chinese-language UI)](https://saltcraft.github.io/life-archive/) or download the standalone [`life-archive-demo-v1.6.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.6.0/life-archive-demo-v1.6.0.html) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.6.0) and double-click it offline.
 
 The demo starts with the fictional *Paperfold Riverbank* archive and saves changes to your browser's local storage (clearing site storage resets it). If private mode blocks storage or browser quota is full, read-only browsing still works and any write explicitly warns that changes only last for the current tab and will be lost on reload—never store real diaries in the browser demo.
 
 ### B · Run the full local archive (recommended prebuilt zip, no Node.js required)
 
 1. Install **Python 3.11+** on Windows, macOS, or Linux;
-2. Download and unzip [`life-archive-v1.5.1-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.5.1/life-archive-v1.5.1-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.1) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
+2. Download and unzip [`life-archive-v1.6.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.6.0/life-archive-v1.6.0-prebuilt.zip) from [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.6.0) (includes prebuilt `studio/frontend/dist/`, so **Node.js is not required**);
 3. Install the two backend packages and launch:
 
 ```sh
@@ -79,7 +80,7 @@ npm --prefix studio/frontend run build
 
 ## Upgrading and choosing a data directory
 
-**Close all instances and back up the entire data directory before upgrading.** Upgrading from v1.4.0 to v1.5.1 keeps schema v4 and the same dependencies. No migration is required. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. For a personal archive with a saved external binding, add `--require-external` when launching the server or desktop app, or when creating its shortcut. If the binding is missing, startup stops before falling back to the built-in directory. Check the location before launching from a fresh extraction.
+**Close all instances and back up the entire data directory before upgrading.** Upgrading from v1.5.1 to v1.6.0 keeps schema v4 and the same dependencies. No migration is required. With no overrides or saved binding, the first launch creates an empty archive under `data/personal/` in the installation folder. The fictional demo uses `data/demo/fixture/`. For a personal archive with a saved external binding, add `--require-external` when launching the server or desktop app, or when creating its shortcut. If the binding is missing, startup stops before falling back to the built-in directory. Check the location before launching from a fresh extraction.
 
 **An empty external directory no longer creates an archive on launch.** From the project root, run `python -B -m studio.backend.server show-config`. Replace `show-config` with one command below. Use the absolute path to the root **containing** `personal/`, such as `D:\LifeArchiveData` or `"$HOME/LifeArchiveData"`. Keep it separate from the installation and configuration file. Avoid `..`, symlinks and junctions.
 
@@ -144,6 +145,7 @@ npm --prefix studio/frontend run build
 npm --prefix studio/frontend run build:portable-demo
 node studio/tests/test_encounter.mjs
 node studio/tests/test_nearby.mjs
+node studio/tests/test_quote_catalog.mjs
 node studio/tests/portable_checks.mjs
 node studio/frontend/checks/v11-fixture.cjs
 node studio/frontend/checks/stage-motion.cjs
@@ -155,6 +157,8 @@ node studio/frontend/checks/v14-intake.cjs
 node studio/frontend/checks/v15-theme.cjs
 node studio/frontend/checks/v15-nearby.cjs
 node studio/frontend/checks/v15-nearby-photos.cjs
+node studio/frontend/checks/v16-quotes-lookup.cjs
+node studio/frontend/checks/v16-lookup-return.cjs
 ```
 
 ## Local security

@@ -1,4 +1,4 @@
-[简体中文](README.md) · [English](README.en.md) · **[在线虚构演示（Live Demo）](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.5.1`
+[简体中文](README.md) · [English](README.en.md) · **[在线虚构演示（Live Demo）](https://saltcraft.github.io/life-archive/)** · [![CI](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml/badge.svg)](https://github.com/saltcraft/life-archive/actions/workflows/ci.yml) · [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) · `v1.6.0`
 
 # Life Archive
 
@@ -24,6 +24,7 @@
 ## 浏览与整理体验
 
 - **静默舞台与磁力翻句**：封面默认加权随机呈现摘句与照片，摘句附日期落款。向前继续偶遇，向后回看已走过的线索，也可按年月与原文字句直接查阅。
+- **查阅摘句与原段折返**。在「查阅」中按原文日期或摘录日期回看已确认的摘句。点开摘句直达原段，返回时保留原来的筛选、排序和列表位置。
 - **无压迫阅读**：阅读正文时静置 7 秒或按 `F` 进入余光留白，移动指针或滚动唤回界面。短暂折返历史回应或查阅后可续读原段，原文中的连续长横线独立成行。
 - **纸色**。在阅读设置中选择「暖纸」「暗纸」或「跟随系统」。默认暖纸，照片保持原色。
 - **看看那几天**。在篇末打开居中纸面卡片，可在前后 7 天与前后 30 天间来回切换。同月仅注明月份的材料默认折叠。独立照片可从卡片打开，也可从看图页回望同期材料，折返时回到原位。
@@ -38,14 +39,14 @@
 
 ### A · 先体验虚构演示（免安装）
 
-直接打开 [GitHub Pages 在线演示](https://saltcraft.github.io/life-archive/)，或从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.1) 下载单文件 [`life-archive-demo-v1.5.1.html`](https://github.com/saltcraft/life-archive/releases/download/v1.5.1/life-archive-demo-v1.5.1.html) 双击即可完全离线运行。
+直接打开 [GitHub Pages 在线演示](https://saltcraft.github.io/life-archive/)，或从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.6.0) 下载单文件 [`life-archive-demo-v1.6.0.html`](https://github.com/saltcraft/life-archive/releases/download/v1.6.0/life-archive-demo-v1.6.0.html) 双击即可完全离线运行。
 
 演示预置「折纸河岸」虚构档案，改动默认保存在当前浏览器本地存储中（清除站点存储即重置）。若浏览器处于隐私模式禁写或存储配额已满，页面仍可只读浏览，且会在写入时明确提示**仅本次打开有效、刷新后会丢失**——请勿在浏览器演示中存放真实日记。
 
 ### B · 运行本地完整档案（推荐预编译包，无需 Node.js）
 
 1. 在 Windows、macOS 或 Linux 安装 **Python 3.11+**；
-2. 从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.5.1) 下载 [`life-archive-v1.5.1-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.5.1/life-archive-v1.5.1-prebuilt.zip) 并解压（已内含预编译前端 `studio/frontend/dist/`，**不需要安装 Node.js**）；
+2. 从 [Releases](https://github.com/saltcraft/life-archive/releases/tag/v1.6.0) 下载 [`life-archive-v1.6.0-prebuilt.zip`](https://github.com/saltcraft/life-archive/releases/download/v1.6.0/life-archive-v1.6.0-prebuilt.zip) 并解压（已内含预编译前端 `studio/frontend/dist/`，**不需要安装 Node.js**）；
 3. 在解压目录安装 2 个后端依赖并启动：
 
 ```sh
@@ -77,7 +78,7 @@ npm --prefix studio/frontend run build
 
 ## 升级与数据目录
 
-**升级前请关闭所有实例，手工备份完整数据目录。** 从 v1.4.0 升级至 v1.5.1，数据库仍为 v4，无需迁移，依赖不变。没有临时覆盖或持久绑定时，首次启动会在安装目录的 `data/personal/` 创建空库。虚构演示使用 `data/demo/fixture/`。使用持久绑定的个人档案时，可给服务或桌面启动命令加上 `--require-external`，也可在创建个人快捷方式时启用。找不到绑定时会停止启动，防止回退至内置目录。换到新解压目录前，请先确认沿用哪份数据。
+**升级前请关闭所有实例，手工备份完整数据目录。** 从 v1.5.1 升级至 v1.6.0，数据库仍为 v4，无需迁移，依赖不变。没有临时覆盖或持久绑定时，首次启动会在安装目录的 `data/personal/` 创建空库。虚构演示使用 `data/demo/fixture/`。使用持久绑定的个人档案时，可给服务或桌面启动命令加上 `--require-external`，也可在创建个人快捷方式时启用。找不到绑定时会停止启动，防止回退至内置目录。换到新解压目录前，请先确认沿用哪份数据。
 
 **从 v1.4 起，外置空目录不会在启动时自动建库。** 在工程根目录运行 `python -B -m studio.backend.server show-config`，将末尾的 `show-config` 换成下表中的命令即可管理。根目录指**包含** `personal/` 的那一级，例如 `D:\LifeArchiveData` 或 `"$HOME/LifeArchiveData"`。请使用与工程、配置文件互不重叠的绝对路径，避开 `..`、符号链接和目录联接。
 
@@ -142,6 +143,7 @@ npm --prefix studio/frontend run build
 npm --prefix studio/frontend run build:portable-demo
 node studio/tests/test_encounter.mjs
 node studio/tests/test_nearby.mjs
+node studio/tests/test_quote_catalog.mjs
 node studio/tests/portable_checks.mjs
 node studio/frontend/checks/v11-fixture.cjs
 node studio/frontend/checks/stage-motion.cjs
@@ -153,6 +155,8 @@ node studio/frontend/checks/v14-intake.cjs
 node studio/frontend/checks/v15-theme.cjs
 node studio/frontend/checks/v15-nearby.cjs
 node studio/frontend/checks/v15-nearby-photos.cjs
+node studio/frontend/checks/v16-quotes-lookup.cjs
+node studio/frontend/checks/v16-lookup-return.cjs
 ```
 
 ## 本地安全
